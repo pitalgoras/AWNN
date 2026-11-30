@@ -181,16 +181,101 @@ export function serializeEditor(root: HTMLElement): string {
   return text;
 }
 
-function getNodeSerializedLen(node: Node): number {
-  if (node.nodeType === Node.TEXT_NODE) return (node.nodeValue ?? '').length;
-  if (node instanceof HTMLElement) {
-    if (node.hasAttribute('data-raw')) return (node.getAttribute('data-raw') ?? '').length;
-    let sum = 0;
-    for (const c of node.childNodes) sum += getNodeSerializedLen(c);
-    return sum;
+/**
+ * Character offset (in serializeEditor() coordinates) of a DOM boundary point.
+ * Computed by serializing everything from the start of the editor up to the
+ * point, so it is consistent with serializeEditor by construction — including
+ * carets whose container is a line <div>, empty lines, <br>s and tag spans.
+ */
+export function getCharOffset(root: HTMLElement, node: Node, offset: number): number {
+  const r = document.createRange();
+  r.setStart(root, 0);
+  try {
+    r.setEnd(node, offset);
+  } catch {
+    return 0;
   }
-  return 0;
+  const holder = document.createElement('div');
+  holder.appendChild(r.cloneContents());
+  let len = serializeEditor(holder).length;
+  // A boundary right at the start of a line element produces an empty clone of
+  // that line, which serializeEditor skips unless it carries data-line.
+  // Account for the newline that line will be preceded by.
+  const last = holder.lastChild;
+  if (last instanceof HTMLElement && !last.hasAttribute('data-line') && !serializeNode(last) && holder.childNodes.length > 1) {
+    len += 1;
+  }
+  return len;
 }
+
+/** Inverse of getCharOffset: DOM boundary point for a serialized char offset. */
+function findBoundaryAtOffset(root: HTMLElement, pos: number): { node: Node; offset: number } {
+  let remaining = pos;
+  let first = true;
+  for (const child of root.childNodes) {
+    const s = child.nodeType === Node.TEXT_NODE ? child.nodeValue ?? '' : child instanceof HTMLElement ? serializeNode(child) : '';
+    if (!s && !(child instanceof HTMLElement && child.hasAttribute('data-line'))) continue;
+    if (!first) {
+      if (remaining === 0) break; // end of previous line
+      remaining -= 1; // newline between lines
+    }
+    first = false;
+    if (remaining <= s.length) {
+      if (child.nodeType === Node.TEXT_NODE) return { node: child, offset: remaining };
+      return findInNode(child, remaining);
+    }
+    remaining -= s.length;
+  }
+  return { node: root, offset: root.childNodes.length };
+}
+
+function findInNode(node: Node, pos: number): { node: Node; offset: number } {
+  let remaining = pos;
+  for (let i = 0; i < node.childNodes.length; i++) {
+    const c = node.childNodes[i];
+    if (c.nodeType === Node.TEXT_NODE) {
+      const len = (c.nodeValue ?? '').length;
+      if (remaining <= len) return { node: c, offset: remaining };
+      remaining -= len;
+    } else if (c instanceof HTMLElement) {
+      const isAtom = c.tagName === 'BR' || c.hasAttribute('data-raw');
+      const len = c.tagName === 'BR' ? 1 : c.hasAttribute('data-raw') ? (c.getAttribute('data-raw') ?? '').length : serializeNode(c).length;
+      if (isAtom) {
+        if (remaining === 0) return { node, offset: i };       // before the tag/br
+        if (remaining < len) return { node, offset: i + 1 };   // inside a tag → after it
+        remaining -= len;
+      } else {
+        if (remaining <= len) return findInNode(c, remaining);
+        remaining -= len;
+      }
+    }
+  }
+  return { node, offset: node.childNodes.length };
+}
+
+/** Collapsed DOM Range at a serialized char offset (does not touch the selection). */
+export function rangeAtCharOffset(root: HTMLElement, pos: number): Range {
+  const { node, offset } = findBoundaryAtOffset(root, Math.max(0, pos));
+  const r = document.createRange();
+  r.setStart(node, offset);
+  r.collapse(true);
+  return r;
+}
+
+/** Move the real selection to a serialized char offset. */
+export function setCaretAtCharOffset(root: HTMLElement, pos: number): void {
+  const sel = window.getSelection();
+  if (!sel) return;
+  sel.removeAllRanges();
+  sel.addRange(rangeAtCharOffset(root, pos));
+}
+
+// Last known caret position (serialized char offset) inside the editor.
+// Kept up to date by LyricsBuilder on every selection change so painting and
+// section-tag insertion still work after focus moves to a toolbar button.
+let _lastCaretPos: number | null = null;
+export function setLastCaretPos(pos: number | null) { _lastCaretPos = pos; }
+export function getLastCaretPos() { return _lastCaretPos; }
 
 export function getSelectedCharRange(root: HTMLElement, expandWords = true): { start: number; end: number } | null {
   const sel = window.getSelection();
@@ -199,68 +284,8 @@ export function getSelectedCharRange(root: HTMLElement, expandWords = true): { s
   const range = sel.getRangeAt(0);
   if (!root.contains(range.commonAncestorContainer)) return null;
 
-  const charMap: { node: Node; offset: number; charIndex: number }[] = [];
-  let charIndex = 0;
-  let seenLine = false;
-
-  const walk = (node: Node) => {
-    if (node instanceof HTMLElement && node.hasAttribute('data-line')) {
-      if (seenLine) {
-        charIndex += 1; // newline between line divs
-      }
-      seenLine = true;
-    }
-    if (node.nodeType === Node.TEXT_NODE) {
-      const len = node.nodeValue?.length ?? 0;
-      if (len > 0) {
-        charMap.push({ node, offset: 0, charIndex });
-        charIndex += len;
-      }
-    } else if (node instanceof HTMLElement) {
-      if (node.hasAttribute('data-raw')) {
-        const raw = node.getAttribute('data-raw')!;
-        charMap.push({ node, offset: 0, charIndex });
-        charIndex += raw.length;
-        return; // don't walk children of tag spans
-      }
-      for (let i = 0; i < node.childNodes.length; i++) {
-        walk(node.childNodes[i]);
-      }
-    }
-  };
-  walk(root);
-
-  const anchorNode = range.startContainer;
-  const anchorOffset = range.startOffset;
-  const focusNode = range.endContainer;
-  const focusOffset = range.endOffset;
-
-  let start = 0;
-  let end = 0;
-
-  for (const entry of charMap) {
-    if (entry.node === anchorNode) {
-      if (entry.node.nodeType === Node.TEXT_NODE) {
-        start = entry.charIndex + anchorOffset;
-      } else if (entry.node instanceof HTMLElement && entry.node.hasAttribute('data-raw')) {
-        start = entry.charIndex;
-      }
-    }
-    if (entry.node === focusNode) {
-      if (entry.node.nodeType === Node.TEXT_NODE) {
-        end = entry.charIndex + focusOffset;
-      } else if (entry.node instanceof HTMLElement && entry.node.hasAttribute('data-raw')) {
-        end = entry.charIndex + (entry.node.getAttribute('data-raw')!.length);
-      }
-    }
-  }
-
-  // CharMap lookup failed — anchor/focus is a container node (e.g. root on Ctrl+A).
-  // Use full serialized text length for non-collapsed selections.
-  if (start === 0 && end === 0 && !range.collapsed) {
-    const fullText = serializeEditor(root);
-    end = fullText.length;
-  }
+  let start = getCharOffset(root, range.startContainer, range.startOffset);
+  let end = range.collapsed ? start : getCharOffset(root, range.endContainer, range.endOffset);
 
   if (expandWords && start === end) {
     ({ start, end } = expandCaretToWord(serializeEditor(root), start));
@@ -349,12 +374,16 @@ export function paintAtCursor(
   tagColorMap: Record<string, string>
 ): string | null {
   if (!_editorRef) return null;
-  const range = getSelectedCharRange(_editorRef);
+  const currentRaw = serializeEditor(_editorRef);
+  let range = getSelectedCharRange(_editorRef);
+  if (!range && _lastCaretPos !== null) {
+    // Focus moved to the palette: fall back to the last caret position in the editor.
+    range = expandCaretToWord(currentRaw, Math.min(_lastCaretPos, currentRaw.length));
+  }
   if (!range) {
     _pendingPaint = true;
     return null;
   }
-  const currentRaw = serializeEditor(_editorRef);
 
   if (isSectionTagNode(_editorRef)) {
     const closeBracket = currentRaw.indexOf(']', range.end);

@@ -2,7 +2,7 @@ import React, { useState, useMemo, useRef, useEffect, useCallback } from 'react'
 import { useStore } from '../store/useStore';
 import { cn } from '../lib/utils';
 import { buildTagColorMap, parseLyrics, applyTagToWord, applyTagToSelection, cleanupLyrics, postProcessSpaceColors, expandCaretToWord } from '../lib/lyricsCore';
-import { renderRawToDOM, serializeEditor, getSelectedCharRange, setEditorRef, isPaintPending, clearPaintPending, isSectionTagNode, findNextWord } from '../lib/lyricsDOM';
+import { renderRawToDOM, serializeEditor, getSelectedCharRange, setEditorRef, isPaintPending, clearPaintPending, isSectionTagNode, findNextWord, getCharOffset, rangeAtCharOffset, setCaretAtCharOffset, setLastCaretPos, getLastCaretPos } from '../lib/lyricsDOM';
 import type { TagPreviewMode } from '../lib/lyricsCore';
 import { Anchor, Wand2, Eye, EyeOff, List } from 'lucide-react';
 import { VerticalHeatmap } from './VerticalHeatmap';
@@ -67,7 +67,7 @@ export const LyricsBuilder: React.FC<Props> = ({ startRecording, stopRecording }
 
   const containerRef = useRef<HTMLDivElement>(null);
   const editorRef = useRef<HTMLDivElement>(null);
-  const lastCursorPosRef = useRef(0);
+  const caretOverlayRef = useRef<HTMLDivElement>(null);
 
   const PIXELS_PER_SECOND = 20;
 
@@ -84,12 +84,134 @@ export const LyricsBuilder: React.FC<Props> = ({ startRecording, stopRecording }
     lastRawRef.current = lyricsText;
   }, [lyricsText]);
 
+  // ── Always-visible blinking caret ────────────────────────────────────────
+  // The native caret is hidden (caret-color: transparent) and replaced by an
+  // overlay positioned at the tracked caret offset. It stays visible when focus
+  // moves to the palette/toolbar and survives re-renders after painting.
+  const updateCaretOverlay = useCallback(() => {
+    const el = editorRef.current;
+    const overlay = caretOverlayRef.current;
+    const container = containerRef.current;
+    if (!overlay) return;
+    const hide = () => { overlay.style.display = 'none'; };
+    if (!el || !container) return hide();
+
+    const sel = window.getSelection();
+    const focused = document.activeElement === el;
+    let range: Range | null = null;
+    if (focused && sel && sel.rangeCount > 0 && el.contains(sel.focusNode)) {
+      if (!sel.isCollapsed) return hide(); // native selection highlight is shown instead
+      range = sel.getRangeAt(0).cloneRange();
+    } else {
+      const pos = getLastCaretPos();
+      if (pos === null) return hide();
+      range = rangeAtCharOffset(el, Math.min(pos, serializeEditor(el).length));
+    }
+
+    let rect: { left: number; top: number; height: number } | null = null;
+    const rects = range.getClientRects();
+    if (rects.length > 0 && (rects[0].height > 0 || rects[0].width > 0)) {
+      rect = { left: rects[0].left, top: rects[0].top, height: rects[0].height };
+    } else {
+      // Collapsed ranges at element boundaries / empty lines have no client rect.
+      const node = range.startContainer;
+      const offset = range.startOffset;
+      if (node.nodeType === Node.TEXT_NODE && (node.nodeValue ?? '').length > 0) {
+        const probe = document.createRange();
+        const len = (node.nodeValue ?? '').length;
+        if (offset > 0) { probe.setStart(node, offset - 1); probe.setEnd(node, offset); }
+        else { probe.setStart(node, 0); probe.setEnd(node, Math.min(1, len)); }
+        const pr = probe.getBoundingClientRect();
+        rect = { left: offset > 0 ? pr.right : pr.left, top: pr.top, height: pr.height };
+      } else if (node instanceof HTMLElement) {
+        const child = node.childNodes[offset] as Node | undefined;
+        const prev = offset > 0 ? node.childNodes[offset - 1] : undefined;
+        const visible = (n?: Node) => n instanceof HTMLElement && n.getBoundingClientRect().height > 0 ? n.getBoundingClientRect() : null;
+        const pr = visible(prev);
+        const cr = visible(child);
+        const nr = node.getBoundingClientRect();
+        if (pr) rect = { left: pr.right, top: pr.top, height: pr.height };
+        else if (cr) rect = { left: cr.left, top: cr.top, height: cr.height };
+        else {
+          const pad = parseFloat(getComputedStyle(node).paddingLeft) || 0;
+          rect = { left: nr.left + pad, top: nr.top + (parseFloat(getComputedStyle(node).paddingTop) || 0), height: Math.min(nr.height || 24, 24) };
+        }
+      }
+    }
+    if (!rect) return hide();
+
+    const bounds = container.getBoundingClientRect();
+    if (rect.top + rect.height < bounds.top || rect.top > bounds.bottom) return hide();
+
+    overlay.style.display = 'block';
+    overlay.style.left = `${Math.round(rect.left)}px`;
+    overlay.style.top = `${Math.round(rect.top)}px`;
+    overlay.style.height = `${Math.round(rect.height || 24)}px`;
+    // Restart the blink so the caret is solid right after it moves.
+    overlay.style.animation = 'none';
+    void overlay.offsetWidth;
+    overlay.style.animation = '';
+  }, []);
+
+  // Track the caret on every selection change (mouse, touch and keyboard).
   useEffect(() => {
-    if (!editorRef.current) return;
-    setEditorRef(editorRef.current);
-    renderRawToDOM(editorRef.current, parsedLines, tagPreviewMode);
+    const onSelectionChange = () => {
+      const el = editorRef.current;
+      const sel = window.getSelection();
+      if (el && sel && sel.rangeCount > 0 && sel.focusNode && el.contains(sel.focusNode)) {
+        setLastCaretPos(getCharOffset(el, sel.focusNode, sel.focusOffset));
+      }
+      updateCaretOverlay();
+    };
+    document.addEventListener('selectionchange', onSelectionChange);
+    window.addEventListener('resize', updateCaretOverlay);
+    window.addEventListener('scroll', updateCaretOverlay, true);
+    return () => {
+      document.removeEventListener('selectionchange', onSelectionChange);
+      window.removeEventListener('resize', updateCaretOverlay);
+      window.removeEventListener('scroll', updateCaretOverlay, true);
+    };
+  }, [updateCaretOverlay]);
+
+  // Start with the caret at the end of the text so it is visible immediately.
+  useEffect(() => {
+    if (getLastCaretPos() === null) setLastCaretPos(lyricsText.length);
+    return () => setLastCaretPos(null);
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, []);
+
+  useEffect(() => {
+    const el = editorRef.current;
+    if (!el) { updateCaretOverlay(); return; }
+    setEditorRef(el);
+    const oldRaw = serializeEditor(el);
+    renderRawToDOM(el, parsedLines, tagPreviewMode);
+
+    // Keep the caret where it was relative to the text: if text was inserted
+    // or removed at/before the caret (painting, section tags), shift it.
+    const pos = getLastCaretPos();
+    if (pos !== null) {
+      // Diff old vs new text as [common prefix][changed][common suffix].
+      // Caret before the change: unchanged. Caret after it: shifted by the
+      // length difference. Caret inside it: moved to the end of the new chunk.
+      let prefix = 0;
+      const max = Math.min(oldRaw.length, lyricsText.length);
+      while (prefix < max && oldRaw[prefix] === lyricsText[prefix]) prefix++;
+      let suffix = 0;
+      while (suffix < max - prefix && oldRaw[oldRaw.length - 1 - suffix] === lyricsText[lyricsText.length - 1 - suffix]) suffix++;
+      const oldChangeEnd = oldRaw.length - suffix;
+      const newChangeEnd = lyricsText.length - suffix;
+      let newPos: number;
+      if (pos < prefix) newPos = pos;
+      else if (pos >= oldChangeEnd) newPos = pos + (lyricsText.length - oldRaw.length);
+      else newPos = newChangeEnd;
+      newPos = Math.max(0, Math.min(newPos, lyricsText.length));
+      setLastCaretPos(newPos);
+      if (document.activeElement === el) setCaretAtCharOffset(el, newPos);
+    }
+    updateCaretOverlay();
     return () => setEditorRef(null);
-  }, [parsedLines, tagPreviewMode, showRaw]);
+  }, [parsedLines, tagPreviewMode, showRaw, lyricsText, updateCaretOverlay]);
 
   const handleRecord = async (trackId: string) => {
     if (isRecording) {
@@ -112,21 +234,18 @@ export const LyricsBuilder: React.FC<Props> = ({ startRecording, stopRecording }
     const currentRaw = editorRef.current ? serializeEditor(editorRef.current) : lyricsText;
     let cursorPos = -1;
     const range = editorRef.current ? getSelectedCharRange(editorRef.current, false) : null;
+    const lastPos = getLastCaretPos();
     if (range) {
       cursorPos = range.start;
-    } else if (currentRaw.length > 0) {
-      cursorPos = Math.min(lastCursorPosRef.current, currentRaw.length);
+    } else if (lastPos !== null) {
+      cursorPos = Math.min(lastPos, currentRaw.length);
     }
     let newText: string;
     if (cursorPos >= 0) {
-      const lineStart = currentRaw.lastIndexOf('\n', cursorPos - 1) + 1;
-      const lineEnd = currentRaw.indexOf('\n', cursorPos);
-      const lineEndIdx = lineEnd === -1 ? currentRaw.length : lineEnd;
-      const beforeCursor = currentRaw.slice(lineStart, cursorPos);
-      const afterCursor = currentRaw.slice(cursorPos, lineEndIdx);
-      const beforeLine = currentRaw.slice(0, lineStart);
-      const afterLine = currentRaw.slice(lineEndIdx);
-      newText = beforeLine + beforeCursor + '\n' + tTag + '\n' + afterCursor + afterLine;
+      // Insert the section tag on its own line ABOVE the caret's line,
+      // leaving that line intact. The caret stays on the same text.
+      const lineStart = cursorPos === 0 ? 0 : currentRaw.lastIndexOf('\n', cursorPos - 1) + 1;
+      newText = currentRaw.slice(0, lineStart) + tTag + '\n' + currentRaw.slice(lineStart);
     } else {
       newText = tTag + '\n' + currentRaw;
     }
@@ -155,7 +274,6 @@ export const LyricsBuilder: React.FC<Props> = ({ startRecording, stopRecording }
     if (!editorRef.current) return;
 
     const range = getSelectedCharRange(editorRef.current);
-    if (range) lastCursorPosRef.current = range.start;
 
     if (!store.activeTagId || !store.isSpreeMode || !range) return;
 
@@ -319,13 +437,15 @@ export const LyricsBuilder: React.FC<Props> = ({ startRecording, stopRecording }
               "w-full font-serif outline-none cursor-text select-text p-6",
               lyricsViewMode === 'scaled' ? "h-full" : ""
             )}
-            style={lyricsViewMode === 'scaled' ? { minHeight: `${duration * PIXELS_PER_SECOND}px` } : {}}
+            style={{ caretColor: 'transparent', ...(lyricsViewMode === 'scaled' ? { minHeight: `${duration * PIXELS_PER_SECOND}px` } : {}) }}
             onPointerUp={handleEditorPointerUp}
-            onBlur={handleBlur}
+            onFocus={updateCaretOverlay}
+            onBlur={() => { handleBlur(); updateCaretOverlay(); }}
             onKeyDown={handleKeyDown}
             onInput={handleInput}
           />
           )}
+          <div ref={caretOverlayRef} aria-hidden className="lyrics-caret" style={{ display: 'none' }} />
         </div>
       </div>
     </div>

@@ -15,3 +15,19 @@ div[data-selected="true"] {
 .multitrack-container div > div > div {
   overflow: visible !important;
 }
+
+/* Lyrics editor: always-visible blinking caret (see LyricsBuilder updateCaretOverlay) */
+.lyrics-caret {
+  position: fixed;
+  width: 2px;
+  margin-left: -1px;
+  background: #ffffff;
+  mix-blend-mode: difference; /* stays visible on dark text areas and coloured voice zones */
+  pointer-events: none;
+  z-index: 40;
+  animation: lyrics-caret-blink 1s steps(1, end) infinite;
+}
+@keyframes lyrics-caret-blink {
+  0%, 55% { opacity: 1; }
+  55.01%, 100% { opacity: 0; }
+}
