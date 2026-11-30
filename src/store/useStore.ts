@@ -496,16 +496,14 @@ export const useStore = create<AppState>()(
           if (Math.abs(delta) < 0.0001) return;
 
           phrase.startPosition = newPosition;
-          // FIXED: Recalculate anchoredFrame relative to new position to preserve sync
-          // anchoredFrame represents the frame offset from UserTime 0
-          // When the clip moves, we need to update anchoredFrame so audio still lines up
-          // new anchoredFrame = originalAnchoredFrame + (newPosition - originalStartPosition) * sampleRate
-          // But since we want relative shift: deltaFrames = deltaPosition * sampleRate
+          // Keep anchoredFrame tied to the clip's total displacement from where it
+          // was recorded: originalAnchoredFrame + (newPosition − originalStartPosition) × sr.
+          // (Adding only this move's delta to originalAnchoredFrame lost all earlier moves.)
           if (phrase.originalAnchoredFrame !== undefined && phrase.originalAnchoredFrame !== 0) {
             const sampleRate = get().sampleRate || 44100;
-            const deltaFrames = Math.round(delta * sampleRate);
-            phrase.anchoredFrame = phrase.originalAnchoredFrame + deltaFrames;
-            console.log('store: updated anchoredFrame for moved phrase:', phrase.anchoredFrame, '(delta:', delta, ')');
+            phrase.anchoredFrame = phrase.originalStartPosition !== undefined
+              ? phrase.originalAnchoredFrame + Math.round((newPosition - phrase.originalStartPosition) * sampleRate)
+              : (phrase.anchoredFrame ?? phrase.originalAnchoredFrame) + Math.round(delta * sampleRate);
           }
           // Shift envelope nodes that are within the phrase's time range
           track.envelope.forEach(node => {
