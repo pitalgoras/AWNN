@@ -82,13 +82,23 @@ export function parseLyrics(text: string, tagColorMap: Record<string, string>): 
   return list;
 }
 
-export function findPrevTag(raw: string, position: number): { tag: string; index: number } | null {
+function isVoicingTagText(tag: string, tagColorMap: Record<string, string>): boolean {
+  return isVoicingTag(tag, tagColorMap) || isVoicingTag(normalizeVoicingTag(tag), tagColorMap);
+}
+
+/**
+ * Last VOICING tag before `position`. Section tags ([Chorus], [Outro]…) and
+ * time tags ([T:12.5]) are ignored — they are not voicings. (Past: any
+ * bracketed tag matched, so painting the first word after a section header
+ * replaced the header with the voicing and re-inserted it after the word.)
+ */
+export function findPrevTag(raw: string, position: number, tagColorMap: Record<string, string>): { tag: string; index: number } | null {
   const before = raw.slice(0, position);
   const re = /\[[^\]]+\]/g;
   let m: RegExpExecArray | null;
   let last: { tag: string; index: number } | null = null;
   while ((m = re.exec(before)) !== null) {
-    last = { tag: m[0], index: m.index };
+    if (isVoicingTagText(m[0], tagColorMap)) last = { tag: m[0], index: m.index };
   }
   return last;
 }
@@ -123,6 +133,55 @@ export function expandCaretToWord(raw: string, pos: number): { start: number; en
   return { start: pos, end: pos };
 }
 
+/**
+ * Invariant: a voicing never changes without at least one word assigned to it.
+ * When two voicing tags follow each other with no word in between (only
+ * whitespace, newlines, time tags or section tags), the earlier one is removed —
+ * the last voicing wins. Non-voicing tags are kept. A trailing voicing tag at
+ * the very end (waiting for the next typed word) is kept.
+ */
+export function collapseEmptyVoicings(raw: string, tagColorMap: Record<string, string>): string {
+  const remove: { start: number; end: number }[] = [];
+  let pending: { start: number; end: number } | null = null;
+  let i = 0;
+  while (i < raw.length) {
+    const ch = raw[i];
+    if (ch === '[') {
+      const close = raw.indexOf(']', i);
+      const nl = raw.indexOf('\n', i);
+      if (close !== -1 && (nl === -1 || close < nl)) {
+        const tag = raw.slice(i, close + 1);
+        if (isVoicingTag(normalizeVoicingTag(tag), tagColorMap) || isVoicingTag(tag, tagColorMap)) {
+          if (pending) remove.push(pending);
+          pending = { start: i, end: close + 1 };
+        }
+        i = close + 1;
+        continue;
+      }
+    }
+    if (/\s/.test(ch)) { i++; continue; }
+    // A word: any run of non-space characters up to whitespace or a tag
+    // (an unmatched '[' counts as word text).
+    pending = null;
+    i++;
+    while (i < raw.length && !/\s/.test(raw[i]) && raw[i] !== '[') i++;
+  }
+  if (remove.length === 0) return raw;
+
+  let out = '';
+  let last = 0;
+  for (const r of remove) {
+    let end = r.end;
+    // Drop one following space too (tags are inserted as "[S] "), unless that
+    // would glue two words together.
+    const prevCh = r.start > 0 ? raw[r.start - 1] : '\n';
+    if (raw[end] === ' ' && /\s/.test(prevCh)) end++;
+    out += raw.slice(last, r.start);
+    last = end;
+  }
+  return out + raw.slice(last);
+}
+
 export function removeTagsInRange(raw: string, start: number, end: number, tagColorMap: Record<string, string>): string {
   const before = raw.slice(0, start);
   const middle = raw.slice(start, end);
@@ -135,7 +194,7 @@ export function removeTagsInRange(raw: string, start: number, end: number, tagCo
 
 export function applyTagToWord(raw: string, startChar: number, endChar: number, targetTag: string, tagColorMap: Record<string, string>): string {
   const textBefore = raw.slice(0, startChar);
-  const last = findPrevTag(raw, startChar);
+  const last = findPrevTag(raw, startChar, tagColorMap);
   const V = last ? last.tag : null;
   const VIndex = last ? last.index : -1;
 
@@ -191,17 +250,36 @@ export function applyTagToWord(raw: string, startChar: number, endChar: number, 
 }
 
 export function applyTagToSelection(raw: string, selStart: number, selEnd: number, targetTag: string, tagColorMap: Record<string, string>): string {
-  const endTagMatch = findPrevTag(raw, selEnd);
+  const endTagMatch = findPrevTag(raw, selEnd, tagColorMap);
   const endTag = endTagMatch ? endTagMatch.tag : null;
   const cleaned = removeTagsInRange(raw, selStart, selEnd, tagColorMap);
-  const offset1 = 0;
-  let afterFront = applyTagToWord(cleaned, selStart, selStart, targetTag, tagColorMap);
-  if (endTag) {
-    const insertLen = afterFront.length - cleaned.length;
-    const adjEnd = selEnd + insertLen;
-    afterFront = applyTagToWord(afterFront, adjEnd, adjEnd, endTag, tagColorMap);
+  const cleanedEnd = selEnd - (raw.length - cleaned.length); // selection end after removing inner tags
+  let out = applyTagToWord(cleaned, selStart, selStart, targetTag, tagColorMap);
+  if (endTag && endTag !== targetTag) {
+    // Restore the voicing that was active at the end of the selection, placed
+    // directly before the next real word (skipping whitespace, newlines and
+    // section/time tags). Not needed if the next thing is already a voicing,
+    // or if there is no following word. (Past: inserted right after the
+    // selection, giving "Hello[S]  world", and used an offset that ignored
+    // tags removed from inside the selection.)
+    let i = cleanedEnd + (out.length - cleaned.length);
+    while (i < out.length) {
+      if (/\s/.test(out[i])) { i++; continue; }
+      if (out[i] === '[') {
+        const close = out.indexOf(']', i);
+        if (close !== -1) {
+          if (isVoicingTagText(out.slice(i, close + 1), tagColorMap)) { i = -1; break; }
+          i = close + 1;
+          continue;
+        }
+      }
+      break;
+    }
+    if (i >= 0 && i < out.length) {
+      out = out.slice(0, i) + endTag + ' ' + out.slice(i);
+    }
   }
-  return afterFront;
+  return out;
 }
 
 export function cleanupLyrics(raw: string, tagColorMap: Record<string, string>): string {
@@ -219,14 +297,10 @@ export function cleanupLyrics(raw: string, tagColorMap: Record<string, string>):
     return line;
   }).join('\n');
 
-  cleaned = cleaned.replace(/(\[[^\]]+\])\s*\[ALL\]/g, (match, tag) => {
-    if (tag !== '[ALL]' && isVoicingTag(tag, tagColorMap)) return '[ALL]';
-    return match;
-  });
-  cleaned = cleaned.replace(/\[ALL\]\s*(\[[^\]]+\])/g, (match, tag) => {
-    if (tag !== '[ALL]' && isVoicingTag(tag, tagColorMap)) return '[ALL]';
-    return match;
-  });
+  // Consecutive voicings with no word in between: the last one wins.
+  // (Past: [X] [ALL] and [ALL] [X] both collapsed to [ALL], and a final regex
+  // collapsed tag runs to the last voicing while also deleting time/section tags.)
+  cleaned = collapseEmptyVoicings(cleaned, tagColorMap);
 
   cleaned = cleaned.split('\n').map(line => {
     let lastTag: string | null = null;
@@ -237,13 +311,6 @@ export function cleanupLyrics(raw: string, tagColorMap: Record<string, string>):
       return match;
     });
   }).join('\n');
-
-  cleaned = cleaned.replace(/(\[[^\]]+\]\s*)+\[[^\]]+\]/g, (match) => {
-    const tags = match.match(/\[.*?\]/g) || [];
-    const voicingTags = tags.filter(t => isVoicingTag(t, tagColorMap));
-    if (voicingTags.length <= 1) return match;
-    return voicingTags[voicingTags.length - 1] + ' ';
-  });
 
   return cleaned;
 }

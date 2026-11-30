@@ -4,6 +4,7 @@ import { mutative } from 'zustand-mutative';
 import localforage from 'localforage';
 import { audioBufferToWav } from '../audio/processing/audioBufferToWav';
 import type { VoiceTag } from '../lib/utils';
+import { buildTagColorMap, collapseEmptyVoicings } from '../lib/lyricsCore';
 
 export interface Phrase {
   id: string;
@@ -348,7 +349,8 @@ export const useStore = create<AppState>()(
         longPressTrackRect: null,
 
         setAppMode: (mode) => set({ appMode: mode }),
-        setLyricsText: (text) => set({ lyricsText: text }),
+        // Enforce: a voicing never changes without at least one word (last voicing wins).
+        setLyricsText: (text) => set({ lyricsText: collapseEmptyVoicings(text, buildTagColorMap(get().customTags)) }),
         setLyricsSegments: (segments) => set({ lyricsSegments: segments }),
         setLyricsViewMode: (mode) => set({ lyricsViewMode: mode }),
         setActiveTagId: (tagId) => set({ activeTagId: tagId }),
