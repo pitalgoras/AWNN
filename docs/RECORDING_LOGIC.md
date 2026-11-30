@@ -1,117 +1,96 @@
 # Recording Logic & Features
 
+> **Status (reconciled with code 2026-11-30):** describes the *current* implementation
+> (devhistory §V — absolute `recordingStartFrame` + `timeError` reconciliation).
+> The planned replacement is in `SINGLE_CLOCK_MIGRATION.md`.
+> Earlier designs (MediaRecorder, `performanceStartFrame`, relative `frameOffset`,
+> `HW_COMP_MS = 171`, 1.0 s head default) are in `ARCHITECTURE_HISTORY.md`.
+
 ## Terminology
 
 | Term | Definition |
 |------|-------------|
-| **Rolling buffer** | 2-second continuous capture in AudioWorklet, always active during playback |
-| **Capture** | The AudioWorklet's act of recording into `_audioData` |
-| **Recording** | Final saved audio (includes head if present) |
-| **Head** | Audio already in rolling buffer (up to `headLength` seconds) when definitive recording starts — extracted by `_flush()` from the single buffer. The rolling buffer stops trimming at `_recordingStartFrame`, preserving the head window through the end of the recording. |
-| **Pre-roll** | 1 bar (2s at 120 BPM) of PLAYBACK before punch-in — for timing, NOT recording |
-| **Anchor (anchoredFrame)** | AudioContext clock frame number = `currentFrame + frameOffset` in the worklet, where `frameOffset = startupDelay + max(0, punchInUserTime − recordStartUserTime)`. Marks where definitive audio starts. Source of truth for sync, Reset, and Undo. |
-| **frameOffset** | Sent in START_RECORDING message. For count-in=always: `startupDelay + secondsPerBar`. For count-in=None: `startupDelay`. Worklet adds to `currentFrame` to compute `_anchoredFrame`, aligning the anchor with bar 1's AudioContext time. |
-| **startupDelay** | Estimated time (150ms default) between `onSetIsPlaying(true)` call and actual AudioContext playback start in the AudioWorklet |
-| **bufferSafety** | Extra wait margin (100ms default) after headLength to ensure rolling buffer is populated before START_RECORDING is posted |
+| **UserTime** | Timeline position shown to the user. Bar 1 = 0. Negative values are the pre-roll bar ("Bar 0"). Phrase `startPosition` is stored in UserTime. |
+| **RealTime** | Multitrack/engine position = UserTime + `secondsPerBar`. The engine adds `secondsPerBar` back when placing clips. |
+| **AudioContext time** | `audioContext.currentTime` / worklet `currentFrame / sampleRate`. Used for scheduling and the recording anchor. |
+| **Rolling buffer** | 2-second continuous capture in the recorder AudioWorklet, always active while the mic stream is open. |
+| **Head** | Audio already in the rolling buffer before the definitive recording starts (last `headLength` seconds before `_recordingStartFrame`). Played back as part of the clip. |
+| **Pre-roll** | 1 bar of PLAYBACK before punch-in (count-in). Affects playback/seek timing, NOT capture. Modes: `always`, `recording only`, `none`. Forced to `none` when Record is pressed while already playing. |
+| **`recordingStartFrame`** | Absolute AudioContext frame where definitive capture begins, computed on the main thread and sent in `START_RECORDING`. Stored on the phrase as `anchoredFrame` / `originalAnchoredFrame`. |
+| **`startupDelayMs`** | Estimated delay (default 150 ms) between `onSetIsPlaying(true)` and audible playback start. Dangerous Settings. |
+| **`bufferSafetyMs`** | Extra wait (default 100 ms) before recording from a stopped transport with pre-roll `none`, so the rolling buffer holds a full head. Dangerous Settings. |
+| **`headLength`** | Per-clip head length, 0–1 s, store default **0.5 s**. Editable per clip in `TakeBar`. |
 
 ---
 
-## States Table
+## Recording Flow (`RecordingEngine.startRecording`)
 
-| # | Pre-roll mode | State when Record pressed | Head captured | anchoredFrame | startPosition |
-|---|--------------|--------------------------|--------------|---------------|---------------|
-| 1 | always | STOPPED | YES (`headLength` seconds from rolling buffer) | `floor(punchInReal × sr)` | `punchInUserTime − HL` |
-| 2 | always | PLAYING | YES (`headLength` seconds from rolling buffer) | `floor(punchInReal × sr)` | `punchInUserTime − HL` |
-| 3 | none | STOPPED | YES (`headLength` seconds from rolling buffer) | `floor(punchInReal × sr)` | `punchInUserTime − HL` |
-| 4 | none | PLAYING | YES (`headLength` seconds from rolling buffer) | `floor(punchInReal × sr)` | `punchInUserTime − HL` |
+1. **Punch-in time.** If playing: `punchInUserTime = store.currentTime` (playhead). If stopped: `max(0, store.currentTime)`. Recording is refused if `punchInUserTime < 0`.
+2. **Stream / worklet.** `initStream()` → `initAudioWorklet()` on first use (resume AudioContext **before** creating the `AudioWorkletNode` — Chrome doesn't wire the port on a suspended context).
+3. **Prime the buffer.** Stopped + pre-roll `none`: wait `headLength + bufferSafety` before continuing.
+4. **Seek.** `recordStartUserTime = punchInUserTime − secondsPerBar` when pre-roll is active, else `punchInUserTime`. Seek there only if not already playing.
+5. **Anchor.**
+   ```
+   audioCtxNow         = audioContext.currentTime
+   preRollOffset       = max(0, punchInUserTime − recordStartUserTime)
+   recordingStartFrame = round((audioCtxNow + startupDelay + preRollOffset) × sampleRate)
+   postMessage(START_RECORDING { recordingStartFrame, headLength, sessionId })
+   ```
+6. **Metronome.** When starting from stopped, the metronome is started inline from the same `audioContext.currentTime` snapshot (`onStartMetronome` → `START_AT`), not from a React effect.
+7. **Start transport.** `onSetIsPlaying(true)`, `onSetIsRecording(true)`.
 
-**For ALL states:**
-- `punchInUserTime_Real = audioContext.currentTime + startupDelay + timeFromPlaybackStartToPunchIn` — AudioContext clock reference
-- `anchoredFrame = floor(punchInUserTime_Real × sampleRate)` — AudioContext clock frame (ground truth)
-- `startPosition = punchInUserTime − headLength` — visual clip computed directly from UserTime
-- `headLength` is per-clip metadata (editable), defaulting to the global setting at recording time
-- No `audioOffset` needed — `playAt()` plays buffer from position 0
-- `startupDelay` (150ms) and `bufferSafety` (100ms) editable in Dangerous Settings
+### Worklet (`public/worklets/recorder.worklet.js`)
+- `START_RECORDING`: `_recordingStartFrame = recordingStartFrame` (falls back to the worklet's `currentTime × sampleRate`), `_anchoredFrame = _recordingStartFrame`, `_headLength = headLength`.
+- `process()`: copies each 128-sample quantum into a pre-allocated 4096-sample accumulator; when full (~93 ms) it is sliced into `_rollingBuffer` with its start frame. While not recording (or `currentFrame < _recordingStartFrame`) the rolling buffer is trimmed to 2 s; from `_recordingStartFrame` on, trimming stops.
+- `STOP_RECORDING` → next `process()`: `_pushAccumulator()` then `_flush()`:
+  - `headCutoffFrame = _recordingStartFrame − floor(headLength × sampleRate)`
+  - chunks entirely before `headCutoffFrame` are dropped, partially overlapping chunks are cut, the rest is concatenated
+  - posts `RECORDING_STOPPED { audioData, anchoredFrame, rollingOffset, sessionId }`
+- `src/audio/recording/buffer-core.ts` is a pure-TS mirror of this flush logic with unit tests — keep the two in sync.
 
----
+### Stop (`RecordingEngine.handleAudioWorkletStop`)
+1. Early-exit paths (no data, no track, no AudioContext, cancelled) all run `cleanup()` so `isRecording` never sticks `true`.
+2. **Latency compensation** — `outputLatency` / `baseLatency` read **directly from the AudioContext at stop time** (Chrome reports a stale 0–8 ms before audio flows; the store values are for display only):
+   ```
+   browserLatencyMs  = outputLatencyMs + baseLatencyMs
+   deviceFingerprint = `${inputDeviceId}-${round(outputLatencyMs / 5) × 5}`
+   ```
+   | Path | `latencyCompMs` |
+   |---|---|
+   | Cached profile with capture-time latencies (preferred) | `browserLatencyMs + (totalRoundtripMs − captureBrowserMs) + extraLatencyMs` |
+   | Legacy cached profile | `totalRoundtripMs + extraLatencyMs` |
+   | No profile | `browserLatencyMs + defaultHWCompMs(outputLatencyMs) + extraLatencyMs`, where `defaultHWCompMs = outputLatency === 0 ? 60 : round(1.25 × outputLatencyMs)` |
+3. **Clock reconciliation**:
+   ```
+   expectedStart = recordingStartCtxTime + startupDelay + preRollOffset
+   actualStart   = anchoredFrame / sampleRate
+   timeError     = actualStart − expectedStart
+   startPos      = (punchInUserTime + timeError) − headLength − latencyCompMs / 1000
+   ```
+   Because the worklet adopts the main-thread frame verbatim, `timeError` is ≈ 0 in practice — the estimated `startupDelay` is never actually measured. This is one motivation for `SINGLE_CLOCK_MIGRATION.md`.
+4. Build `AudioBuffer`, pre-compute peaks, create WAV blob/URL, `onAddPhrase({ startPosition: startPos, headLength, anchoredFrame, originalAnchoredFrame, … })`.
 
-## How It Works
-
-### Recording Flow
-1. Rolling buffer captures continuously during playback (2s ring buffer in AudioWorklet)
-2. User presses Record at punchInTime
-3. `START_RECORDING` sent with `headLength` (per-clip) and `frameOffset = startupDelay + max(0, punchInUserTime − recordStartUserTime)`
-4. Worklet sets `_anchoredFrame = currentFrame + frameOffset`, `_recordingStartFrame = _anchoredFrame`. Rolling buffer **stops trimming** at this frame.
-5. Audio continues flowing into the single buffer until STOP_RECORDING.
-6. `_flush()` extracts: [head: last `headLength` seconds before `_recordingStartFrame`] + [definitive recording from `_recordingStartFrame` onward].
-7. `startPosition = punchInUserTime − headLength − latencyCompMs / 1000`, where `latencyCompMs` is computed in one of three paths:
-   - **New-style cached profile** (preferred): `browserLatencyMs + (cachedProfile.totalRoundtripMs − captureBrowserMs) + extraLatencyMs` — preserves the calibrated hardware delta while using a fresh `browserLatencyMs` from the current AudioContext state
-   - **Legacy cached profile**: `cachedProfile.totalRoundtripMs + extraLatencyMs` — uses the profile's total roundtrip directly, ignores browser latency
-   - **No cache (fallback)**: `browserLatencyMs + HW_COMP_MS + extraLatencyMs` — heuristic when no calibration profile exists
-   
-   `browserLatencyMs = outputLatencyMs + baseLatencyMs`, where both values are read **directly from the AudioContext at stop time** via `(audioContext.outputLatency || 0) * 1000` and `(audioContext.baseLatency || 0) * 1000`. This bypasses the store to avoid capturing Chrome's stale initial 0-8ms `outputLatency` report (before audio flows), which caused the first recording in a session to use ~38ms less compensation than subsequent recordings. Audio flows during recording so `outputLatency` is settled by stop time. The store values (`config.outputLatencyMs`/`baseLatencyMs`) initialized at AudioContext creation are **not used** during latency compensation — they are only retained for diagnostics display.
-
-### Playback Flow
-1. WaveSurfer reaches `startPosition` (which includes the head before the definitive audio)
-2. `playAt()` plays buffer from position 0 — head audio first, then definitive recording
-3. Audio stays in sync because `anchoredFrame` is derived from the shared AudioContext clock
-
-### Key Insight
-- `anchoredFrame` is the single source of truth for sync (absolute shared-clock frame)
-- `startPosition` places the visual clip, accounting for the head prefix
-- `playAt()` simply plays the buffer sequentially — no complex offset math needed
-- Moving a clip: `anchoredFrame += delta × sampleRate` — anchor shifts with position
-- Resetting: restore `originalAnchoredFrame` → original `startPosition` is recovered
-
----
-
-## User Time vs Real Time
-
-| Concept | User Time (Timeline) | Real Time (AudioContext) |
-|---------|----------------------|--------------------------|
-| **Definition** | Timeline position (Bar 1 = 0) | `audioContext.currentTime` (since creation) |
-| **Used For** | `startPosition`, timeline display | AudioWorklet frames, WebAudio API |
-
-- `punchInUserTime` is **User Time** → used for `startPosition`
-- AudioWorklet uses **Real Time** for capture timing
+### Known issue — pause during recording
+If `START_RECORDING` is processed by the worklet after `recordingStartFrame` has already passed (or the frames are otherwise misaligned), `_flush()` can classify every chunk as older than `headCutoffFrame` and return `totalLength: 0`. The `cleanup()` safety net prevents a stuck record state, but the take is lost. Root-cause fix: `SINGLE_CLOCK_MIGRATION.md` (worklet latches its own start frame).
 
 ---
 
-## Implementation
+## Playback Flow
+1. Clips are placed at `startPosition + secondsPerBar + track.offset` (RealTime) in `MultiTrack`.
+2. `WebAudioPlayer.playAt()` uses `offset = playedDuration` — the whole buffer plays from position 0, head first. `_anchoredFrame` / `_headLength` on the player are metadata only.
+3. After a seek, `MultiTrack.updatePosition()` resumes any clip audio that was paused at its end if the playhead is back inside it.
+4. Drift resync threshold `precisionSeconds = 0.3` s.
 
-### RecordingEngine.ts
-- Calculate `punchInUserTime` when Record pressed (UserTime). When `isCurrentlyPlaying`, use `storeState.currentTime` (multitrack playhead position), NOT `audioCtx.currentTime` (fixes clip-in-future bug)
-- Send `START_RECORDING { headLength, frameOffset }` to AudioWorklet — `frameOffset = startupDelay + max(0, punchInUserTime − recordStartUserTime)`
-- Worklet computes `_anchoredFrame = currentFrame + frameOffset`
-- `startPosition = punchInUserTime − headLength − latencyCompMs / 1000`, where `latencyCompMs` reads `outputLatencyMs`/`baseLatencyMs` **directly from `audioContext.outputLatency`/`audioContext.baseLatency` at stop time** (store values are not used)
+## Move / Nudge / Reset
+- **Move** (`store.updatePhrasePosition`): `anchoredFrame = originalAnchoredFrame + round((newPosition − originalStartPosition) × sampleRate)` (falls back to `anchoredFrame + round(delta × sampleRate)` for clips without `originalStartPosition`); envelope nodes inside the clip shift by `delta`. *(Past: `originalAnchoredFrame + round(delta × sampleRate)` using only the latest move's delta, so the anchor was wrong after two or more moves.)* `shiftAllPhrases` (used when a nudge would go below 0) does not update anchors.
+- **Reset** (`TakeBar`): restores `startPosition = originalStartPosition` (the exact `startPos` computed at stop time, including `timeError` and latency compensation) via `updatePhrasePosition` — so envelope nodes move back with the clip and negative pre-roll positions are kept — and sets `anchoredFrame = originalAnchoredFrame`. Shown only for recorded clips that have `originalStartPosition`.
+  *(Past: `max(0, originalAnchoredFrame / sampleRate − secondsPerBar − headLength)` — wrong once the anchor became an absolute AudioContext frame, and it ignored latency compensation.)*
 
-### RecorderWorklet (worklet)
-- Single rolling buffer for both head and definitive recording (no separate `_audioData`)
-- Trimming stops at `_recordingStartFrame` — preserves head window + recording in one buffer
-- `_flush()`: iterates buffer, extracts last `headLength` seconds before `_recordingStartFrame` as head, then includes data from `_recordingStartFrame` onward as definitive recording
-- **Accumulator buffer**: Pre-allocated `Float32Array(4096)` in constructor. Input from each `process()` call copies into the accumulator; `_pushAccumulator()` batches to `_rollingBuffer` only when full (~93ms). Reduces per-call allocations from ~344/s to ~11/s with zero architectural change.
-
-### WebAudioPlayer (webaudio.ts)
-- Stores `_anchoredFrame` and `_headLength` as metadata
-- `playAt()`: offset = `playedDuration` (plays entire buffer from position 0)
-- Moving a clip updates `anchoredFrame` relative to `originalAnchoredFrame`
-- Reset restores `originalAnchoredFrame` and recalculates `startPosition`
-
-### MultiTrack (multitrack.ts)
-- Anchored tracks: creates `WebAudioPlayer` with `{ anchoredFrame, headLength }`
-- Non-anchored tracks (metronome): creates `WebAudioPlayer` with `{ headLength: 0 }`
-
-### TakeBar.tsx
-- Head length input: editable per-clip (0–1s, step 0.1)
-- Reset button: restores `originalAnchoredFrame` and recalculates `startPosition`
-- Nudge: adjusts `anchoredFrame` proportionally via `updatePhrasePosition`
-
-### Store (useStore.ts)
-- Tracks `sampleRate` from AudioContext for accurate frame←→time conversions
-- Tracks `startupDelayMs` (default 150ms) and `bufferSafetyMs` (default 100ms) for recording timing — editable in Dangerous Settings
-- `updatePhrasePosition` recalculates `anchoredFrame` when clip is moved
-- `headLength` per-clip metadata (0–1s, default 0.5s)
-- `outputLatencyMs` and `baseLatencyMs` — set once when AudioContext is created (for display/diagnostics only), but `RecordingEngine.handleAudioWorkletStop()` reads **directly from the AudioContext** at stop time, not from the store
+## Undo / Cancel
+- **Long-press Record (2 s)**: removes the last recorded clip; playhead jumps to its start.
+- **Mute button during recording** becomes Cancel (amber ↺): discards the take, pauses, seeks to recording start.
+- Play/Pause or Record during recording: stops recording **and** pauses.
+- All seek paths are blocked while recording.
 
 ---
 
@@ -119,7 +98,10 @@
 
 | File | Purpose |
 |------|---------|
-| `public/worklets/recorder.worklet.js` | AudioWorklet rolling buffer (2s) |
-| `src/audio/recording/RecordingEngine.ts` | startPosition logic |
-| `src/lib/multitrack/multitrack.ts` | Track management |
-| `src/lib/multitrack/webaudio.ts` | WebAudioPlayer (no offset) |
+| `public/worklets/recorder.worklet.js` | Rolling buffer, accumulator, flush |
+| `src/audio/recording/buffer-core.ts` | Testable mirror of the flush logic |
+| `src/audio/recording/RecordingEngine.ts` | Start/stop, latency compensation, clip placement |
+| `src/lib/multitrack/multitrack.ts` | Clip placement, seek/resume |
+| `src/lib/multitrack/webaudio.ts` | `WebAudioPlayer.playAt()` |
+| `src/components/TakeBar.tsx` | Per-clip head length, nudge, reset |
+| `src/store/useStore.ts` | `headLength`, `startupDelayMs`, `bufferSafetyMs`, `extraLatencyMs`, `deviceLatencyCache`, `sampleRate` |

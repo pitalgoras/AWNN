@@ -1,87 +1,97 @@
-# Audio Engine & Interaction Specifications (Updated for anchorFrame)
+# Audio Engine & Interaction Specifications
 
-This document outlines the comprehensive logic, edge cases, and user experience decisions for the multitrack audio engine.
+This document outlines the logic, edge cases, and UX decisions for the multitrack audio engine.
+
+> **Status (reconciled with code 2026-11-30):** Sections 1–6 describe current behaviour unless marked
+> **Planned**. Recording details live in `RECORDING_LOGIC.md`. Superseded designs and past
+> defaults are collected in `ARCHITECTURE_HISTORY.md`; the May 2026 changelog is kept verbatim
+> in the appendix at the end of this file.
 
 ## 1. Global Locks & Interaction Modes
-To prevent accidental destructive edits during playback and mixing, the application utilizes global lock toggles in the main toolbar:
-*   **Clip Movement Lock (Padlock):** Disabled by default. When locked, clicking and dragging on the tracks scrolls the view. When unlocked, users can click and drag clips to reposition them on the timeline.
-*   **Envelope Lock:** Disabled by default. Prevents accidental modification of volume automation nodes. When unlocked, the track expands to provide a larger canvas for automation editing.
+To prevent accidental edits during playback and mixing, the main toolbar has two lock toggles (mixer mode only). Both are **locked by default** (`moveLocked: true`, `envelopeLocked: true`).
+*   **Clip Movement Lock (Padlock):** When locked, click-dragging on the tracks scrolls the view. When unlocked, clips can be dragged to reposition them on the timeline.
+*   **Envelope Lock:** Prevents accidental modification of volume automation nodes. When unlocked, the selected track expands to give a larger canvas for automation editing.
 
 ## 2. Envelope Automation Logic
 *   **Interpolation:** Volume is calculated using linear interpolation between nodes.
-*   **Hold Values:** Before the first node and after the last node, the volume level is held constant at the value of that node. This is visually represented by dashed lines in the editor.
-*   **Relative Volume:** Envelope values (0.0 to 1.0) act as a multiplier for the track's base volume slider.
-*   **Clip Sync:** When a clip is moved on the timeline, any envelope nodes located within that clip's time range are automatically shifted by the same amount to maintain synchronization between audio and automation.
-*   **Drag-to-Delete:** Nodes can be deleted by dragging them vertically far outside (60px+) the track boundaries.
+*   **Hold Values:** Before the first node and after the last node, the volume is held at that node's value (dashed lines in the editor).
+*   **Relative Volume:** Envelope values (0.0–1.0) multiply the track's base volume slider.
+*   **Clip Sync:** When a clip is moved, envelope nodes inside its time range shift by the same amount.
+*   **Drag-to-Delete:** Nodes are deleted by dragging them vertically far outside (60px+) the track boundaries.
 
 ## 3. Recording, Pre-roll & Tempo Logic
-*   **Pre-roll (Count-in) Behavior (UPDATED):**
-*   **Rolling Buffer:** Always captures ~2s of audio during playback (in AudioWorklet). Single-buffer approach: before `_recordingStartFrame`, buffer is trimmed normally; at/after `_recordingStartFrame`, trimming stops, preserving the entire clip in one contiguous buffer.
-*   **Head:** Audio already in rolling buffer when Recording starts (last `headLength` seconds before `_recordingStartFrame`) — extracted by `_flush()` directly from the buffer. No separate `_audioData` stream.
-*   **Pre-roll Mode:** Affects PLAYBACK timing (when to start), NOT recording capture
-*   **Recording Logic (UPDATED):**
-    *   **`anchoredFrame`** = `floor(punchInUserTime_Real × sampleRate)` — AudioContext clock frame of definitive audio start (ground truth for sync). `punchInUserTime_Real = audioContext.currentTime + startupDelay + timeFromPlaybackStartToPunchIn`.
-    *   **`startPosition`** = `punchInUserTime - headLength` — visual clip includes head before anchor. Computed directly from UserTime to avoid drift from AudioContext clock delays.
-    *   **Rolling buffer** always captures during playback → Head is always present (~`headLength` seconds)
-    *   **WaveSurfer plays entire buffer** from position 0 → head audio is audible, followed by definitive recording
-    *   **`headLength`** is per-clip metadata (editable in TakeBar) — changing it adjusts visual boundaries without affecting sync
-    *   **`startupDelayMs`** (default 150ms) and **`bufferSafetyMs`** (default 100ms) are editable in Dangerous Settings within the Advanced Settings modal. `startupDelayMs` estimates the time between `onSetIsPlaying(true)` and actual AudioContext playback start. `bufferSafetyMs` adds extra wait margin to ensure the rolling buffer is populated before START_RECORDING is sent.
-*   **Accumulator Buffer (June 2026):** The AudioWorklet pre-allocates a single `Float32Array(4096)` in the constructor. All 128-sample `process()` calls copy input into this fixed buffer. Only when full (~93ms) is the accumulator `.slice()`-ed into `_rollingBuffer` via `_pushAccumulator()`. This reduces allocations from ~344/s to ~11/s — 97% reduction in GC pressure on the audio thread, without SharedArrayBuffer.
+*   **Timelines:** *UserTime* is what the user sees (Bar 1 = 0; the pre-roll bar is negative). The engine works in *RealTime* = UserTime + `secondsPerBar`. Phrase `startPosition` is stored in UserTime.
+*   **Pre-roll Mode** (`always` / `recording only` / `none`): affects PLAYBACK timing only — when recording from a stopped transport, playback seeks back one bar for a count-in. Recording while already playing never counts in.
+*   **Continuous Recorder Pattern:** the recorder AudioWorklet runs continuously while the mic stream is open, keeping a 2 s rolling buffer on the audio thread (fed through a pre-allocated 4096-sample accumulator, ~11 allocations/s). This removes mic cold-start latency and supplies the clip "head". No `MediaRecorder` is used.
+*   **Head:** the last `headLength` seconds (per clip, 0–1 s, default **0.5 s**) before the recording start frame. It is part of the clip and is played back.
+*   **Recording anchor:** the main thread sends an absolute `recordingStartFrame = round((ctx.currentTime + startupDelay + preRollOffset) × sampleRate)`; clip placement is `punchInUserTime + timeError − headLength − latencyComp`. Full flow: `RECORDING_LOGIC.md`. Planned replacement: `SINGLE_CLOCK_MIGRATION.md`.
+*   **`startupDelayMs`** (default 150 ms) and **`bufferSafetyMs`** (default 100 ms) are editable in Dangerous Settings (Advanced Settings).
 *   **Tempo Control (BpmInput):**
-    *   **Interaction:** Supports direct typing (3-digit), vertical scrubbing (drag-to-change), and arrow keys (Up/Down).
-    *   **Responsiveness:** The UI prioritizes input responsiveness. Metronome regeneration is debounced (500ms) to prevent audio processing from interrupting the user's input flow.
-    *   **State Sync:** Uses a `key={bpm}` prop on the `BpmInput` component to force re-initialization from global state, preventing infinite render loops while ensuring the local input is always accurate.
-*   **Metronome Settings:**
-    *   **Specialized Modal:** A dedicated modal for BPM, Time Signature, and Metronome Volume.
-    *   **Track Isolation:** The metronome track does not trigger the standard "Track Settings" modal, maintaining its specialized nature.
-*   **Timeline Grid Performance:**
-    *   **Virtualization:** The grid only renders beat/bar lines that are currently visible in the viewport, maintaining 60fps performance even at high zoom levels.
-*   **Audio Integrity:** Audio clips are stored at their absolute time in seconds/milliseconds. Changing the BPM shifts the grid and metronome but does NOT stretch or move existing audio clips.
-*   **Metronome:** A dedicated metronome track provides a click track. The metronome is a live `AudioWorkletProcessor` (`metronome.worklet.js`, registered as `'metronome-processor'`) that generates click sounds in real time using the shared `AudioContext` clock. Clicks are scheduled via the global `currentFrame` (AudioWorklet frame counter). The metronome uses the project's BPM and time signature to determine beat positions. It can be muted or its volume adjusted. The metronome plays from the start of playback with no head offset (`headLength = 0`). **Timing:** On playback start, the main thread computes the next grid-aligned beat after `currentTime + startupDelayMs`, then calls `startAt()` on `MetronomeEngine` which sends a `START_AT` message to the worklet. The worklet receives `{ nextBeatFrame, beatIndex, beatsPerBar, barTempo[], barStartFrame }`. `barTempo` is an array of `{ bpm, framesPerBeat }` indexed by bar number — single entry today, extensible for per-bar tempo maps. `barStartFrame` is the AudioContext frame of project bar 0, used for bar-indexed tempo lookups. At each beat boundary in `process()`, the worklet checks `floor(beatIndex / beatsPerBar)` against `barTempo[]` and applies the correct tempo. The metronome track is thinner (40px) and has no text label on its clips. **Track ID:** `'metronome'`.
-*   **Continuous Recorder Pattern:** The AudioWorklet runs continuously during playback, maintaining a 2-second rolling buffer in the audio render thread. This eliminates microphone cold-start latency and provides a pre-roll head before recording punches in. No `MediaRecorder` is used — all capture happens on the shared AudioContext clock for jitter-free sync.
+    *   **Interaction:** Direct typing (3-digit), vertical scrubbing (drag-to-change), and Up/Down arrow keys.
+    *   **State Sync:** `key={bpm}` forces re-initialization from global state, preventing render loops while keeping the local input accurate.
+*   **Metronome Settings:** dedicated `MetronomeModal` for BPM, time signature, metronome volume and grid toggles.
+*   **Timeline Grid Performance:** virtualized — only visible beat/bar lines are rendered.
+*   **Audio Integrity:** Clips are stored at absolute time. Changing BPM moves the grid and metronome but does NOT stretch or move existing clips (a confirmation modal warns about this).
+*   **Metronome:** live `AudioWorkletProcessor` (`metronome.worklet.js`, `'metronome-processor'`) placing pre-rendered click samples (`ClickRenderer`, gain baked in) using the global `currentFrame`. On playback start the main thread computes the next grid-aligned beat after `currentTime + startupDelayMs` and calls `MetronomeEngine.startAt()`, which posts `START_AT { nextBeatFrame, beatIndex, beatsPerBar, barTempo[], barStartFrame }`. `barTempo` is indexed by bar (single entry today; designed for per-bar tempo maps). `barStartFrame` is the AudioContext frame of project bar 0. When recording from stopped, the metronome is started inline from `RecordingEngine.startRecording()` using the same `currentTime` snapshot. Seek re-sync uses the multitrack's `startAudioTime`/`startMultitrackTime` base so play and seek share one timebase. The metronome is not rendered as a waveform track; mute lives on the header button. The store still carries a `'metronome'` track entry.
 *   **Cues & Navigation:**
-    *   **Cues:** Users can add markers (cues) to the timeline. Cues are visible in the transport bar and the sidebar.
-    *   **Bar.Beat Display:** The transport bar features a digital display showing the current position in `Bar.Beat` format (e.g., `1.1`, `2.3`). User Time 0.0 corresponds to Bar 1.1.
+    *   **Cues:** markers on the timeline, shown in the transport bar and the cues panel.
+    *   **Bar.Beat Display:** the transport shows position as `Bar.Beat`; UserTime 0.0 = Bar 1.1.
 
-## 4. Latency Compensation & Sync (anchorFrame Approach)
+## 4. Latency Compensation & Sync
 
-*   **Visual Sync ($L_{vis}$):** The visual playhead position is calculated as `currentTime - outputLatency`. This ensures the cursor visually matches the sound hitting the user's ears.
-*   **Recording Sync ($L_{rt}$):** Recorded clips use `anchoredFrame` (shared-clock frame number) as the ground truth for sync. This frame number represents the exact moment in the AudioContext clock where the definitive recording begins.
-    *   **Hardware compensation (`HW_COMP_MS` = 171ms):** unaccounted playback delay beyond browser-reported `outputLatency + baseLatency` (audio pipeline buffering not reflected in `outputLatency`). Hardcoded in `RecordingEngine.handleAudioWorkletStop()`. Revisit if a proper fix is found.
-    *   **`anchoredFrame`** = `floor(punchInUserTime_Real × sampleRate)` — absolute frame from AudioContext clock. `punchInUserTime_Real = audioContext.currentTime + startupDelay + timeFromPlaybackStartToPunchIn`.
-    *   **`headLength`** (per clip, default 1.0s) — rolling buffer audio prepended before anchor. Single-buffer approach: `_flush()` extracts head from the last `headLength` seconds of buffer before `_recordingStartFrame`; no separate `_audioData` stream.
-    *   **`originalAnchoredFrame`** — snapshot at creation for Reset/Undo
-*   **Track Offset:** Each track supports a manual `offset` (in seconds) to nudge its timing. Applied during `startPosition` calculation in `useAudioEngine.ts`.
-*   **Sample-Accurate Playback:** The engine uses `AudioBufferSourceNode` for all playback, ensuring sample-accurate timing that is independent of JavaScript main-thread jitter.
+*   **Visual Sync:** the playhead is drawn at `currentTime − outputLatency` so the cursor matches what the user hears.
+*   **Recording Sync:** `latencyCompMs` is subtracted from the clip start. `outputLatency`/`baseLatency` are read directly from the AudioContext at stop time. Three paths:
+    1. Cached device profile with capture-time latencies: `browserLatency + (totalRoundtrip − captureBrowserLatency) + extraLatencyMs`
+    2. Legacy cached profile: `totalRoundtrip + extraLatencyMs`
+    3. No profile: `browserLatency + defaultHWCompMs(outputLatency) + extraLatencyMs`, with `defaultHWCompMs = outputLatency === 0 ? 60 : round(1.25 × outputLatencyMs)`
+*   **Device profiles:** `deviceLatencyCache[deviceFingerprint]`, fingerprint `${inputDeviceId}-${round(outputLatencyMs/5)×5}`, written by the calibration modals (`VisualCalibrationModal`: visual alignment or automatic `LatencyCalibrator` probe).
+*   **`anchoredFrame` / `originalAnchoredFrame`:** stored per phrase; `originalAnchoredFrame` is the Reset/Undo reference.
+*   **Track Offset:** per-track manual `offset` (seconds), added when placing clips in `useAudioEngine.ts` (`startPosition + secondsPerBar + offset`).
+*   **Sample-Accurate Playback:** all playback uses `AudioBufferSourceNode` (`WebAudioPlayer`), scheduled on the AudioContext clock.
 *   **Sync Implementation:**
-    *   **Playback offset formula:** `offset = playedDuration` (plays entire buffer from start, including head)
-    *   **Visual startPosition:** `punchInUserTime - headLength` (direct UserTime, not derived from anchoredFrame)
-    *   **Move/Nudge:** `anchoredFrame = originalAnchoredFrame + round(delta × sampleRate)`
-    *   **Reset:** `startPosition = (originalAnchoredFrame / sampleRate) - secondsPerBar - headLength`
+    *   **Playback offset:** `offset = playedDuration` (whole buffer including head)
+    *   **Move/Nudge:** `anchoredFrame = originalAnchoredFrame + round((newPosition − originalStartPosition) × sampleRate)` *(Past: used only the latest move's delta.)*
+    *   **Reset (TakeBar):** `startPosition = originalStartPosition`, `anchoredFrame = originalAnchoredFrame` (see `RECORDING_LOGIC.md`). *(Past: derived from `originalAnchoredFrame / sampleRate − secondsPerBar − headLength`.)*
+    *   **Drift threshold:** `precisionSeconds = 0.3` in `MultiTrack.updatePosition()`.
 
 ## 5. Selection & Interaction
-*   **Intelligent Phrase Selection:** Double-clicking on a track identifies the phrase (clip) currently under the playhead (`currentTime`) and selects it. This allows for quick access to clip-specific settings like manual offsets or deletion.
-*   **Track Expansion:** Selecting a track while the Envelope Lock is disabled expands the track height (from 50px to 80px) to facilitate precise automation editing. Waveforms are automatically re-centered vertically within the new height.
+*   **Intelligent Phrase Selection:** double-clicking a track selects the phrase under the playhead and opens the `TakeBar` (long-press also activates it).
+*   **Track Expansion:** selecting a track while the Envelope Lock is off expands it for automation editing; waveforms re-center vertically. Track heights are otherwise elastic (fill available height, min 40 px).
+*   **Recording guards:** all seek paths are blocked while recording; the Mute button becomes Cancel; long-press Record (2 s) undoes the last take.
 
-## 3. Dragging, Trimming & Extending
-*   **Trimming/Extending Edges:** Users can drag the left or right edges of a clip to trim silence or extend the clip.
-*   **Strict Bounds:** Extending a clip is strictly bound by the original audio recording length. Users cannot extend a clip past its original recorded duration (no looping or empty space generation).
-*   **Collisions:** If extending a clip causes it to collide with an adjacent clip, it triggers the Overlap Solver menu.
+## 6. Performance Optimizations
 
-## 4. Overlap Resolution & The Solver Menu
+### Audio Engine Rendering
+*   **Incremental updates:** the custom `MultiTrack` adds recorded/imported clips incrementally via `addTrack()`; it is not destroyed and re-created for zoom, volume, mute/solo or clip moves.
+*   **Dynamic Syncing:** track properties and clip positions are pushed to the engine with targeted calls (e.g. `setTrackStartPosition`, `zoom`) to avoid canvas redraws.
+*   **Throttled State Updates:** the transport `currentTime` is polled in a rAF loop and written to the store at ~10 fps; MultiTrack's own `startSync()` loop runs at display rate for audio scheduling and the cursor.
+*   **Component Isolation:** high-frequency UI (`TransportTimeDisplay`, playhead) is isolated so `App` does not re-render on every tick.
+
+---
+
+## Planned (not implemented)
+
+The following behaviour was specified during the Gemini/AI Studio phase but **has no implementation** in the current code (no overlap, crossfade or focus-mode modules exist; clip edge resize is disabled in `multitrack.ts`). It is kept as the design target.
+
+### P1. Dragging, Trimming & Extending
+*   **Trimming/Extending Edges:** drag the left or right edge of a clip to trim silence or extend the clip.
+*   **Strict Bounds:** extending is bounded by the original recording length.
+*   **Collisions:** extending into an adjacent clip triggers the Overlap Solver menu.
+
+### P2. Overlap Resolution & The Solver Menu
 When a clip is dragged and dropped (or extended) so that it partially overlaps another clip, the **Overlap Solver** floating menu appears.
 
-### Complete / Multiple Overlaps (Destructive)
+#### Complete / Multiple Overlaps (Destructive)
 *   If a clip is dropped such that it completely swallows another smaller clip, or overlaps multiple clips simultaneously, the underlying clips are destructively overwritten (deleted/trimmed) to maintain predictable, tape-style logic.
 
-### Partial Overlaps (The Floating Menu)
+#### Partial Overlaps (The Floating Menu)
 For simple edge overlaps, a dismissible floating menu appears offering the following choices:
 *   **Left over Right (Icon):** Applies a 0.5s fade-out to the Left clip and a 0.5s fade-in to the Right clip at the transition point.
 *   **Left under Right (Icon):** Applies a 0.5s fade-out to the Right clip and a 0.5s fade-in to the Left clip.
 *   **Undo:** Reverts the drag/drop or punch-in action completely.
 *   **Record same take again:** Deletes the newly recorded/dropped clip, moves the playhead back to the original start time of that clip, and immediately arms/starts recording again.
 
-### Menu Mechanics
+#### Menu Mechanics
 *   **Envelopes:** The crossfades are achieved using volume envelopes (automation curves). The clips remain visually overlapping so the user can see the underlying audio.
 *   **Dismissal & Default:** The menu is dismissible by clicking anywhere outside of it. 
     *   If the user has already clicked a choice (e.g., "Left over Right"), clicking away simply closes the menu and leaves that choice applied.
@@ -89,27 +99,22 @@ For simple edge overlaps, a dismissible floating menu appears offering the follo
 *   **Double Overlaps (Bridging):** If a clip is dropped such that it partially overlaps *two* different clips (e.g., bridging a gap and overlapping both edges), the system will trigger the Overlap Solver menu twice in sequence. The first menu resolves the left overlap; once dismissed, the second menu appears to resolve the right overlap. Both default to the standard logic if ignored.
 *   **Envelope Tweaking:** While the menu is active (and after a choice is made), Envelope Lock is temporarily bypassed, allowing the user to manually tweak the 0.5s crossfade nodes.
 
-## 5. Focus Mode Playback
+### P3. Focus Mode Playback
 When a user selects an overlap resolution choice from the floating menu, the system automatically previews the result using **Focus Mode**.
 *   **Playback Bounds:** Playback automatically starts 1.5 seconds before the 0.5s crossfade, and stops 1.5 seconds after the envelope ends (3.5 seconds total preview).
 *   **Audio Ducking & Persistence:** During Focus Mode, the track currently being edited plays at normal volume. All other non-muted tracks in the project are temporarily ducked by 30% to allow the user to critically monitor the crossfade. **Focus Mode (and the 30% ducking) remains active for as long as the user is in the Overlap Solver menu**, allowing them to repeatedly preview and tweak the envelopes without the full mix interfering.
 
-## 6. Performance Optimizations & Environment Limitations
+---
 
-### Audio Engine Rendering
-*   **Differential Updates:** The `wavesurfer-multitrack` instance is initialized once per project structure change (e.g., adding/removing a track or phrase). It is **not** destroyed and re-created for non-structural changes like zooming, volume adjustments, or moving a clip (`startPosition`).
-*   **Dynamic Syncing:** Track properties (volume, mute, solo) and clip positions are synced dynamically using library methods (e.g., `setTrackStartPosition`, `zoom`) to prevent expensive canvas redraws and UI flickering.
-*   **Throttled State Updates:** The `currentTime` of the transport is polled and updated in the global store every 100ms (10fps). This provides a smooth visual playhead while significantly reducing the React render cycle overhead compared to higher frequency updates.
-*   **Component Isolation:** High-frequency UI elements like the `TransportTimeDisplay` and `PlayheadSlider` are isolated into their own React components. This prevents the main `App` component from re-rendering on every `currentTime` tick.
+## Appendix — Historical changelog (May 2026)
 
-### Development Environment (Monaco Editor)
-*   **Web Worker Restriction:** The application development environment runs within a sandboxed iframe. This security measure prevents the Monaco Editor from spawning Web Workers.
-*   **Main Thread Impact:** Because Web Workers are blocked, Monaco is forced to perform heavy operations (like syntax highlighting, parsing, and formatting) on the main UI thread.
-*   **UI Freezes:** This limitation causes noticeable UI freezes and unresponsiveness ("long pauses") when editing code, especially in large files. This is an environmental constraint, not a flaw in the application's React or Audio Engine architecture.
+Kept verbatim for reference. Several items are superseded: `HW_COMP_MS = 171` (now a 1.25× `outputLatency` heuristic), `headLength` default 1.0 s (now 0.5 s), relative `frameOffset` (now absolute `recordingStartFrame`), and the store-based latency read (now read from the AudioContext at stop time). See `ARCHITECTURE_HISTORY.md`.
 
-## 7. Recent Changes (Latency Compensation — May 2026)
+The original section 6 also described a **Development Environment (Monaco Editor)** limitation: the project was first built inside Google AI Studio, whose sandboxed iframe blocked Web Workers, so Monaco did syntax work on the main thread and caused UI freezes while editing. This no longer applies to local development.
 
-### anchorFrame Migration
+### A1. Latency Compensation — May 2026 (historical)
+
+#### anchorFrame Migration
 1. ✅ **AudioWorklet mandatory** — `MediaRecorder` fallback removed entirely
 2. ✅ **`anchoredFrame`** stores absolute AudioContext clock frame of punch-in (`punchInUserTime_Real × sampleRate`)
 3. ✅ **`startPosition = punchInUserTime - headLength`** — visual clip computed directly from UserTime, independent of anchorFrame
@@ -126,14 +131,14 @@ When a user selects an overlap resolution choice from the floating menu, the sys
 14. ✅ **Metronome frame counter fix** — replaced private `this.currentFrame` with global `currentFrame` in `metronome.worklet.js`. The private counter diverged from the audio clock when Chromium skipped render quanta under CPU load (scrolling), causing permanent offset between live metronome and recorded playback. Removed `resetToFrame(0)` call from `useAudioEngine.ts` which reset metronome to frame 0 while multitrack started from `currentTime`. See `docs/devhistory.md` section J.
 15. ✅ **Metronome `START_AT` + `barTempo`** — first beat now aligns to the next grid bar.beat after `currentTime + startupDelayMs`, not to raw `currentFrame`. Worklet accepts `START_AT { nextBeatFrame, beatIndex, beatsPerBar, barTempo[], barStartFrame }`. `barTempo` indexed by bar number, extensible for per-bar tempo maps. `barStartFrame` provides the AudioContext origin of bar 0 for bar-indexed lookups. `MetronomeEngine.startAt()` method added. See `docs/devhistory.md` section K.
 
-### Latency Compensation Refactor (May 2026)
+#### Latency Compensation Refactor (May 2026)
 16. ✅ **`_headLength` sent per-recording via START_RECORDING** — removed broken `this.processorOptions.headLength` (always undefined). Worklet now receives `headLength` in the START_RECORDING message, matching the per-clip setting. Rolling buffer set to 2.0s (headLength never exceeds 1s).
 17. ✅ **`frameOffset` for pre-roll alignment** — worklet anchor = `currentFrame + frameOffset` where `frameOffset = startupDelay + max(0, punchInUserTime − recordStartUserTime)`. Eliminates 1-bar offset in count-in=always mode.
 18. ✅ **Synchronous latency read from store** — removed the separate `useEffect([outputLatencyMs, baseLatencyMs])` and the `devicechange` listener. `handleAudioWorkletStop()` now reads `useStore.getState().outputLatencyMs` + `baseLatencyMs` synchronously at stop time. No more React effect timing races between recordings.
 19. ✅ **HW_COMP_MS = 171ms** — browser-reported outputLatency + baseLatency propagated correctly, 59ms removed from magic constant.
 20. ✅ **Metronome synced from `startRecording()` inline** — metronome started synchronously with the same `audioContext.currentTime` snapshot, guarded by `recordingMetronomeSyncedRef`. Eliminates take-to-take metronome timing jitter from React useEffect delay.
 
-### Files Modified
+#### Files Modified
 - `public/worklets/recorder.worklet.js` — single buffer approach: `_flush()` extracts head from last `headLength` seconds before `_recordingStartFrame`, rolling buffer stops trimming at capture start; no `_audioData`
 - `src/audio/recording/RecordingEngine.ts` — restored `punchInUserTime_Real` computation; `punchInUserTime` for `isCurrentlyPlaying` uses store `currentTime` (fixes clip-in-future bug); named `startupDelay`/`bufferSafety` constants
 - `src/lib/multitrack/webaudio.ts` — fixed `muted` setter: gainNode reconnects unconditionally on unmute (was stuck disconnected after pre-roll mute)
@@ -141,9 +146,8 @@ When a user selects an overlap resolution choice from the floating menu, the sys
 - `src/hooks/useAudioEngine.ts` — added `trackId: track.id` to `trackOptions` for `addTrack` fallback search; async IIFE, fire-and-forget resume, sampleRate in store
 - `src/App.tsx` — removed `syncedTrackIdsRef` guard, removed entire `useEffect([tracks])` race, added Dangerous Settings UI
 
-### Replaced Approaches
+#### Replaced Approaches
 - ~~`audioOffset = -(headDuration + latencySec)`~~ → `anchoredFrame` + `headLength`
 - ~~`WebAudioPlayer` with `offset` param~~ → `playedDuration` offset (plays all audio)
 - ~~`startPosition = anchorFrame/sr − sPB − headLength`~~ → `startPosition = punchInUserTime − headLength`
 - ~~`captureImmediately` flag~~ → unconditional `_recordingStartFrame = _anchoredFrame` in worklet
-```

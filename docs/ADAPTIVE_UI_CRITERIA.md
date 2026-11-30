@@ -1,3 +1,9 @@
+> Reconciled with code 2026-11-30: `TrackToolbar.tsx` is now **`TrackBar.tsx`**; `AudioEditorView.tsx` and
+> `LyricsBuilderView.tsx` no longer exist; the `toolbarProposal` tier system (below) was superseded by the
+> three-layout toolbar with shared `render*` functions (`devhistory.md` §Q/§R). The floating `fixed top-4 left-4`
+> Edit/Done buttons are past behaviour (see "Edit Text Button Placement"). The contenteditable lyrics editor
+> from `plans/new-lyrics-contenteditable.md` (branch `new-lyrics`) is fully merged into the current branch.
+
 ## ADAPTIVE UI CLARIFICATION ADDITIONS
 
 ### Viewport-Anchored Chrome Rule
@@ -73,7 +79,7 @@
 - **Formula rationale**: Uses `btnSize` (fixed button dimension) not elastic `trackHeight` — buttons have a minimum size regardless of elastic track expansion. `+6` per track = 2px padding-top + 1px border-bottom + 3px breathing room. `+26` for bar = 1px border-top + 24px p-1.5 + 1px safety.
 - **Combo bar cloned from LVP**: `displayTags.slice(0, 8)` + `+` button, `grid grid-cols-3`, `p-1.5 border-t`.
 
-### Toolbar Tier System (2026-05-15)
+### Toolbar Tier System (2026-05-15) — past, superseded by the UI Tidy layouts (2026-05-29)
 - `toolbarProposal: 1 | 2 | 3` from Zustand store controls head toolbar button visibility.
 - `showTier(tier)` helper: visible when `toolbarProposal <= tier`.
 - Tier 1: Always visible (Logo, App mode, BPM/Sig, Transport)
@@ -95,8 +101,8 @@
   - `AudioEditorView.tsx`: Has responsive classes (needs update to use store values)
   - `LyricsBuilderView.tsx`: Has responsive classes (needs update to use store values)
 - Contrast of button text versus background is automatically calculated using a simple luminance check (`getContrastColor`).
-- **Floating "Edit Text" button**: When **NOT** in edit mode, a floating button appears at **top‑left** (`fixed top-4 left-4`).
-- **Floating "Done" button**: When **IN** edit mode, a floating button appears at **top‑left** (`fixed top-4 left-4`).
+- *(Past)* **Floating "Edit Text" button**: When **NOT** in edit mode, a floating button appears at **top‑left** (`fixed top-4 left-4`).
+- *(Past)* **Floating "Done" button**: When **IN** edit mode, a floating button appears at **top‑left** (`fixed top-4 left-4`).
 - No additional components were added; all changes modify existing files in place.
 
 ---

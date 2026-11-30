@@ -15,7 +15,7 @@ To ensure microsecond-precise timing and 60fps visual synchronization, the appli
 
 *   **Rendering Resolution:** `minPxPerSec` is capped at 100 for multitrack views. High resolution causes canvas lag; lower values improve scroll/zoom speed without perceptible loss for navigation.
 *   **Peak Pre-calculation:** Peaks are pre-calculated asynchronously before being passed to WaveSurfer. This avoids main-thread spikes during waveform initialization.
-*   **Lazy Initialization:** (Planned) Only initialize WaveSurfer instances for tracks currently in view.
+*   **Lazy Initialization:** (Planned, not implemented) Only initialize WaveSurfer instances for tracks currently in view.
 *   **Region Overlays:** Minimizing DOM nodes overlaying the canvas by using optimized React components for markers/regions.
 
 ## 3. React & State Management (Zustand + Mutative)
@@ -33,7 +33,7 @@ To ensure microsecond-precise timing and 60fps visual synchronization, the appli
 
 ## 5. Architecture Confirmation Checklist
 
-*   [x] **No Backend:** App runs 100% client-side.
+*   [x] **No Backend for the editor:** recording, playback and persistence run 100% client-side. The only server code is optional Vercel functions in `api/` (feedback chat, debug-log upload). *(Past: no `api/` at all.)*
 *   [x] **Static Assets:** All JS/CSS/WASM bundled in `/dist`.
 *   [x] **State Isolation:** Zustand selectors are granular.
 *   [x] **Canvas Efficiency:** WaveSurfer uses pre-calculated peaks and optimized `minPxPerSec`.

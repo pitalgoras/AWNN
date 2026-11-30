@@ -1,5 +1,13 @@
 # Audio Engine & Sync System — Change Log
 
+> **HISTORICAL — v0.9.0 (May 2026). Superseded; does not describe the current code.**
+> The `performanceStartFrame` anchor, the `captureImmediately` flag, the separate `_audioData`
+> stream, the `playAt()` offset `playedDuration + headLength − anchoredFrame/sr`, and the
+> `headLength` default of 1.0 s were all replaced. Current behaviour: `docs/RECORDING_LOGIC.md`.
+> Overview of every generation: `docs/ARCHITECTURE_HISTORY.md` §1.
+> This file is a near-duplicate of `docs/AUDIO_ENGINE_WORKLET_MIGRATION.md`.
+
+
 ## Overview
 This iteration replaced the old `MediaRecorder`-based recording with a mandatory `AudioWorklet` architecture, implemented per-clip anchored frame sync, fixed metronome playback, and added head-length-aware playback offset calculations.
 

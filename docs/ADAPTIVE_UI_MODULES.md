@@ -1,5 +1,12 @@
 # Adaptive UI Modules - Technical Documentation
 
+> Reconciled with code 2026-11-30. Component renames since this doc was written:
+> `TrackToolbar.tsx` → **`TrackBar.tsx`**; `AudioEditorView.tsx` and `LyricsBuilderView.tsx`
+> were removed (their layout lives in `App.tsx`). `MoreIconDropdown.tsx` still exists but is
+> not imported anywhere. The `toolbarProposal` tier system was replaced by the three
+> `useToolbarContext`-driven layouts with shared `render*` functions and the `toolbarBtn()`
+> helper in `App.tsx` (the `toolbarProposal` field still exists in the store, unused by `App.tsx`).
+
 ## Overview
 
 The adaptive UI system dynamically adjusts toolbar layouts, label abbreviations, and element visibility based on:
@@ -112,9 +119,9 @@ const context = useToolbarContext('horizontal');  // or 'vertical'
 | Component | Path | Status |
 |-----------|------|--------|
 | `App.tsx` | `src/App.tsx` | ✅ Implemented - `getBtnClass()` pattern, 3-area header for small portrait |
-| `TrackToolbar.tsx` | `src/components/TrackToolbar.tsx` | ✅ Implemented - uses `screenSize` from `useToolbarContext('vertical')` |
-| `AudioEditorView.tsx` | `src/components/AudioEditorView.tsx` | ✅ Implemented - `getSidebarBtnClass()` with store values |
-| `LyricsBuilderView.tsx` | `src/components/LyricsBuilderView.tsx` | ✅ Implemented - `getLyricsBtnClass()` with store values |
+| `TrackBar.tsx` (was `TrackToolbar.tsx`) | `src/components/TrackBar.tsx` | ✅ Implemented - uses `screenSize` from `useToolbarContext('vertical')` |
+| ~~`AudioEditorView.tsx`~~ | removed | *(Past: `getSidebarBtnClass()` with store values)* |
+| ~~`LyricsBuilderView.tsx`~~ | removed | *(Past: `getLyricsBtnClass()` with store values)* |
 | `LyricsBuilder.tsx` | `src/components/LyricsBuilder.tsx` | ✅ Implemented - voice palette split, `getBtnClass()` pattern |
 
 ---
@@ -174,124 +181,15 @@ const { isAbbreviated, getLabel } = useAdaptiveLabels(ref, 'horizontal', 15);
 {!isAbbreviated && <span>Full label text</span>}
 ```
 
-### How it works
-1. Calculates `window.innerWidth / PIXELS_PER_INCH` to get screen width in inches
-2. Uses `window.matchMedia('(orientation: portrait)')` to detect orientation
-3. Returns `getScreenSize(inches)`:
-   - `< 6.7"` → `'small'`
-   - `<= 10.7"` → `'medium'`
-   - `> 10.7"` → `'large'`
-4. Listens to `resize` and `orientationchange` events to update reactively
-
-### Usage
-```typescript
-const context = useToolbarContext('horizontal');  // or 'vertical'
-// context.screenSize → 'small' | 'medium' | 'large'
-// context.isPortrait → true | false
-// context.screenWidthInches → number (e.g., 13.3)
-```
-
-### Per-Component Logic Requirement
-**All components importing `useToolbarContext` MUST use the return values** to drive UI decisions:
-
-1. **Button Sizing**: Use `screenSize` to set minimum tap targets (stored in Zustand store, editable in Advanced Settings):
-    ```tsx
-    const { smallBtnSize, mediumBtnSize, largeBtnSize } = useStore();
-    const btnSize = screenSize === 'small' ? smallBtnSize : screenSize === 'medium' ? mediumBtnSize : largeBtnSize;
-    const btnSizeClass = `min-h-[${btnSize}px] min-w-[${btnSize}px]`;
-    ```
-
-2. **Padding & Text**: Scale proportionally with button size:
-    | screenSize | Button Size | Padding | Text Size | Icon Size |
-    |------------|-------------|---------|-----------|-----------|
-    | small      | 36px (default) | p-1     | text-[9px] | size={12} |
-    | medium     | 44px (default) | p-1.5   | text-[10px] | size={14} |
-    | large      | 52px (default) | p-2     | text-xs   | size={16} |
-
-3. **Button Shape Rules**:
-   - **Square (aspect-square)**: Voice buttons (short `[]` label), Transport buttons, Mute/Record buttons
-   - **Rectangular**: Text buttons ("Pre-roll", "Metro", "Cues", "Settings", etc.) - must fit text
-
-4. **Text Sizing**: Use `screenSize` for label text:
-    ```tsx
-    const textSizeClass = screenSize === 'small' ? 'text-[9px]' 
-                        : screenSize === 'medium' ? 'text-[10px]' 
-                        : 'text-xs';
-    ```
-
-### Configurable Button Sizes (Advanced Settings)
-- Values stored in Zustand store: `smallBtnSize` (default 36), `mediumBtnSize` (default 44), `largeBtnSize` (default 52)
-- Setter functions: `setSmallBtnSize`, `setMediumBtnSize`, `setLargeBtnSize`
-- Editable via Advanced Settings page
-- Changes apply immediately via `useToolbarContext` per-component logic
-
-### Components Required to Use `useToolbarContext`
-| Component | Path | Status |
-|-----------|------|--------|
-| `App.tsx` | `src/App.tsx` | ✅ Implemented - `getBtnClass()` pattern, 3-area header for small portrait |
-| `TrackToolbar.tsx` | `src/components/TrackToolbar.tsx` | ✅ Implemented - `getToolbarBtnClass()` with store values |
-| `AudioEditorView.tsx` | `src/components/AudioEditorView.tsx` | ✅ Implemented - `getSidebarBtnClass()` with store values |
-| `LyricsBuilderView.tsx` | `src/components/LyricsBuilderView.tsx` | ✅ Implemented - `getLyricsBtnClass()` with store values |
-| `LyricsBuilder.tsx` | `src/components/LyricsBuilder.tsx` | ✅ Implemented - voice palette left/right split, `getBtnClass()` pattern |
+### Past: inch-based detection (superseded)
+Earlier revisions of `useToolbarContext` / `useAdaptiveLabels` converted pixels to inches
+(`window.innerWidth / 96`): small `< 6.7"`, medium `≤ 10.7"`, large `> 10.7"`, with labels
+abbreviated below `0.8"` and a `screenWidthInches` return value. Replaced by the CSS-pixel
+breakpoints above. See `ARCHITECTURE_HISTORY.md` §7.
 
 ---
 
-## Module 2: `useAdaptiveLabels.ts`
-
-### Purpose
-Automatically abbreviate labels when space is constrained using ResizeObserver.
-
-### Key Implementation Details
-```typescript
-const ABBREVIATION_THRESHOLD_INCHES = 0.8;  // Trigger abbreviation below 0.8"
-
-interface UseAdaptiveLabelsReturn {
-  isAbbreviated: boolean;
-  getLabel: (full: string, abbreviated: string) => string;
-}
-
-export function useAdaptiveLabels(
-  toolbarRef: React.RefObject<HTMLElement>,
-  toolbarType: ToolbarType,
-  itemCount: number
-): UseAdaptiveLabelsReturn
-```
-
-### How it works
-1. **Vertical toolbar**: Measures `el.offsetWidth / 96` → if `< 0.8"` → `isAbbreviated = true`
-2. **Horizontal toolbar**: Measures `el.offsetWidth`, calculates `availableWidthPerItem = (totalWidth - (itemCount-1) * gap) / itemCount`, converts to inches → if `< 0.8"` → `isAbbreviated = true`
-3. Uses `ResizeObserver` to re-check on container size changes
-4. `getLabel(full, abbreviated)` returns `abbreviated` if `isAbbreviated`, else `full`
-
-### CRITICAL: Must Call `getLabel()` for All Labels
-**All components importing `useAdaptiveLabels` MUST use `getLabel()`** for every visible label:
-
-```tsx
-// App.tsx example
-<span>{mainToolbarLabel('Pre-roll', 'Pre')}</span>
-<span>{mainToolbarLabel('Cues', 'Cues')}</span>
-<span>{mainToolbarLabel('Settings', 'Set')}</span>
-
-// TrackToolbar example  
-<span>{getLabel('Mute', 'M')}</span>
-<span>{getLabel('Record', 'R')}</span>
-
-// LyricsBuilderView example
-<span>{lyricsLabel('Edit Text', 'Edit')}</span>
-```
-
-### Usage
-```typescript
-const { isAbbreviated, getLabel } = useAdaptiveLabels(ref, 'horizontal', 15);
-
-// In JSX:
-<span>{getLabel('Tempo', 'BPM')}</span>
-{!isAbbreviated && <span>Full label text</span>}
-```
-
----
-
-## Module 3: `MoreIconDropdown.tsx`
+## Module 3: `MoreIconDropdown.tsx` (currently unused)
 
 ### Purpose
 Overflow dropdown ("+" icon) for items that don't fit in the toolbar.
@@ -371,7 +269,7 @@ appMode: 'mixer' as const,
     "flex-1 flex flex-col overflow-hidden",
     appMode === 'lyrics' && "opacity-0 pointer-events-none"  // Hide visually, keep running
   )}>
-    <TrackToolbar handlers={{...}} />  {/* Left sidebar */}
+    <TrackBar handlers={{...}} />  {/* Left sidebar */}
     <section>...</section>  {/* Waveforms */}
   </div>
 </main>
@@ -380,15 +278,15 @@ appMode: 'mixer' as const,
 **Critical:** The multitrack workspace is **always rendered** (so the audio engine is never destroyed/recreated). In lyrics mode, it's hidden with `opacity-0 pointer-events-none` but still running in the background.
 
 #### 4. Components
-- **`TrackToolbar.tsx`**: Handles left sidebar track controls (imported in `App.tsx`)
+- **`TrackBar.tsx`** (formerly `TrackToolbar.tsx`): Handles left sidebar track controls (imported in `App.tsx`)
 - **`LyricsBuilder.tsx`**: Lyrics editing view (imported in `App.tsx`)
 
 ---
 
-## TrackToolbar Special Rules
+## TrackBar Special Rules (formerly TrackToolbar)
 
 ### Single-Row Layout
-- Triggered when `trackHeight < 80px` (not screen size)
+- Always single-row in lyrics mode; in mixer mode triggered when `trackHeight × lyricsHeightMultiplier < singleRowThreshold` *(Past: fixed `trackHeight < 80px`)*
 - Label + Mute/Record buttons side-by-side in one row
 - Two rows otherwise (label row, M/R row below)
 
@@ -476,7 +374,7 @@ const isSmallPortrait = screenSize === 'small' && isPortrait;
 | `useAdaptiveLabels.ts` | `src/hooks/useAdaptiveLabels.ts` |
 | `MoreIconDropdown.tsx` | `src/components/MoreIconDropdown.tsx` |
 | `LyricsBuilder.tsx` | `src/components/LyricsBuilder.tsx` |
-| `TrackToolbar.tsx` | `src/components/TrackToolbar.tsx` |
+| `TrackBar.tsx` (was `TrackToolbar.tsx`) | `src/components/TrackBar.tsx` |
 | Store (appMode) | `src/store/useStore.ts` |
 | Main App | `src/App.tsx` |
 
@@ -505,17 +403,17 @@ const isSmallPortrait = screenSize === 'small' && isPortrait;
 7. [x] `MoreIconDropdown` shows overflow items on small screens
 8. [x] Build passes: `npx vite build`
 9. [x] **`useToolbarContext` per-component**: App.tsx uses `getBtnClass()` pattern
-10. [x] **`useToolbarContext` per-component**: TrackToolbar.tsx uses `screenSize` from `useToolbarContext('vertical')`
-11. [x] **`useToolbarContext` per-component**: AudioEditorView.tsx uses `getSidebarBtnClass()` with store values
-12. [x] **`useToolbarContext` per-component**: LyricsBuilderView.tsx uses `getLyricsBtnClass()` with store values
+10. [x] **`useToolbarContext` per-component**: TrackBar.tsx (was TrackToolbar.tsx) uses `screenSize` from `useToolbarContext('vertical')`
+11. ~~AudioEditorView.tsx uses `getSidebarBtnClass()`~~ (component removed)
+12. ~~LyricsBuilderView.tsx uses `getLyricsBtnClass()`~~ (component removed)
 13. [x] Button sizes respond to `screenSize`: small=36px, medium=44px, large=52px (configurable in Advanced Settings)
-14. [x] TrackToolbar single-row when `trackHeight < 80px`
+14. [x] TrackBar single-row in lyrics mode / below `singleRowThreshold` *(past: `trackHeight < 80px`)*
 15. [x] Voice palette bottom bar: single voices as columns, multiple-voicing buttons to the right
 16. [x] No min-w constraints on buttons
 
 ---
 
-## Recent Implementation Summary (2026-05-03)
+## Implementation Log (historical) — 2026-05-03
 
 ### Completed Changes
 1. **Store (useStore.ts)**: Added `smallBtnSize` (36), `mediumBtnSize` (44), `largeBtnSize` (52) + setters
@@ -540,7 +438,7 @@ const isSmallPortrait = screenSize === 'small' && isPortrait;
 
 ---
 
-## Recent Implementation Summary (2026-05-15) — UI Revamp
+## Implementation Log (historical) — 2026-05-15 UI Revamp
 
 ### Completed Changes
 1. **Tier System (`showTier`)**: Added `showTier = (tier: 1|2|3) => toolbarProposal <= tier` in `App.tsx`. Each head toolbar button wrapped in its tier level. Logo = tier 1, most buttons = tier 2, Zoom + Settings = tier 3.
@@ -550,7 +448,7 @@ const isSmallPortrait = screenSize === 'small' && isPortrait;
 5. **Settings Tier 3**: Settings removed from portrait toolbar. In landscape, only at `showTier(3)` — hidden when `toolbarProposal > 1`.
 6. **Edit Text Relocation**: Portrait → right area tier 1. Landscape → floating top-right of lyrics text container. Props lifted to App.tsx.
 7. **TrackToolbar Horizontal Sync**: `Math.floor(trackHeight * 1.5)` matches `useAudioEngine.adjustLayout`.
-8. **Tempo & Metronome Closer**: Removed `ml-1` wrapper around metronome mute button. Direct child of BPM flex container.<｜end▁of▁thinking｜>
+8. **Tempo & Metronome Closer**: Removed `ml-1` wrapper around metronome mute button. Direct child of BPM flex container.
 8. **useAdaptiveLabels.ts**: Replaced inch-based calculations with CSS pixel thresholds (50px vertical, 30px horizontal per-item)
 
 ### Build Status
@@ -561,7 +459,7 @@ const isSmallPortrait = screenSize === 'small' && isPortrait;
 
 ---
 
-## Recent Implementation Summary (2026-05-29) — UI Tidy (Portrait/Responsive Toolbar)
+## Implementation Log (historical) — 2026-05-29 UI Tidy (Portrait/Responsive Toolbar)
 
 ### Completed Changes
 1. **Centralized `toolbarBtn()`**: Replaced scattered `getBtnClass()` patterns with `toolbarBtn(isSquare, extra)` in `App.tsx:109`. Includes `flex items-center justify-center rounded transition-colors shrink-0` in base. All 20+ toolbar button instances migrated — Pre-Roll, landscape Menu, AppMode, BPM/Sig buttons now use `btnClassBase` instead of hardcoded `px-* py-*`.

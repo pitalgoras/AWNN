@@ -2,6 +2,8 @@
 
 This document tracks the features discussed, planned, implemented, and discarded for the multitrack audio editor.
 
+> Reconciled with code 2026-11-30. Where an implementation changed, the superseded version is kept inline as *(Past: …)*; the full list of past architectures and defaults is in `ARCHITECTURE_HISTORY.md`.
+
 ## Implemented
 - [x] **Multitrack Rendering:** Visual representation of multiple audio tracks with waveforms.
 - [x] **Playback Controls:** Global Play/Pause, Seek, and Time tracking.
@@ -15,7 +17,7 @@ This document tracks the features discussed, planned, implemented, and discarded
 - [x] **Audio Importing:** Load local audio files into tracks (imported at current playhead position).
 - [x] **Zooming:** Adjustable waveform zoom levels (synchronized across waveforms and envelope editor). Includes mouse scroll-wheel zoom control.
 - [x] **Web Audio API Integration:** Shared `AudioContext` with `WebAudioPlayer` for reliable, low-latency playback.
-- [x] **Time Sync Fix:** High-resolution polling (10ms) via `requestAnimationFrame` for smooth UI and accurate automation.
+- [x] **Time Sync Fix:** `requestAnimationFrame` polling for the transport time (store updates throttled to ~10 fps) and envelope automation.
 - [x] **Envelope Automation:** Multi-node volume automation per track with linear interpolation.
 - [x] **Dynamic Layout:** Tracks expand/collapse for focused editing; waveforms automatically re-center vertically.
 - [x] **Intelligent Clip Selection:** Double-click on a track selects the clip currently under the playhead.
@@ -54,13 +56,14 @@ This document tracks the features discussed, planned, implemented, and discarded
         - If no `V`: insert `X` at word start.
      4. **Forward scan**: remove all subsequent `X` tags until a different voicing tag appears (cross-line allowed).
      5. **Cleanup**: `setLyricsCleanText` removes duplicate tags with text between them (line-by-line).
+     6. **No empty voicings (invariant, enforced in `store.setLyricsText` via `collapseEmptyVoicings`):** a voicing never changes without at least one word. If two voicing tags have no word between them (only whitespace, newlines, `[T:…]` or section tags), the earlier one is removed — the last one wins: `[S] [A] Hello` → `[A] Hello`. A trailing tag at the very end of the text is kept. *(Past: `[X] [ALL]` and `[ALL] [X]` both collapsed to `[ALL]`, and a cleanup regex collapsed tag runs while also deleting time/section tags in between.)*
    - Vertical Heatmap that translates WebAudio peaks to a VAD (Voice Activity Detection) visualization per track.
-- [x] **Standalone `.awnn` File Export/Import:** Support for self-contained Base64 encoded JSON project saving and loading for robust offline and server-shared architectures.
+- [x] **Standalone `.awnn` File Export/Import:** Self-contained ZIP project (`metadata.json` + one WAV per phrase, deflate). *(Past: single JSON with Base64-encoded audio.)*
 - [x] **Section Tags (Lyrics Mode, 2026-05-18):**
   - Text markers (e.g., `[Intro]`, `[Verse]`, `[Chorus]`, `[Bridge]`, `[Outro]`) inserted into lyrics text to structure the song.
   - **Not related to voicings/combo tags** — pure text labels for song sections.
   - Configurable list of section names via Settings (defaults: Intro, Verse, Chorus, Bridge, Outro).
-  - Insert buttons above lyrics textarea in edit mode — click inserts `[Name]\n` at cursor position via `insertSectionTag`.
+  - Insert buttons above the lyrics editor — click inserts `[Name]` on its own line **above the line containing the caret**, leaving that line intact; the caret stays on the same text (`insertSectionTag`). With no caret yet, the tag goes at the top. *(Past: inserted at the caret, splitting the line in two; earlier still, in a textarea edit mode.)*
   - Styled in display mode as `text-zinc-500 italic uppercase tracking-[0.15em] text-[10px]` with `select-none`.
   - Parser regex updated: section tag group `(\[[A-Za-z][A-Za-z0-9\s\-]*?\])` added after voice tags, before newlines.
   - Section tags are plain `[Name]` markers — they don't affect voicings, colors, or paint bucket logic.
@@ -78,18 +81,18 @@ This document tracks the features discussed, planned, implemented, and discarded
   - Offset newly recorded clips by subtracting a global latency value (e.g., in milliseconds) from their `startPosition` so visuals match the audio.
   - **Output Latency Compensation:** The visual playhead position is now compensated by the browser's `outputLatency`, ensuring the cursor matches the audible sound.
   - **Manual Track Nudge:** Each track has an `offset` property (in seconds) to manually shift its timing.
-  - Includes a Settings UI with a manual input field for the latency value.
-  - Includes an "Auto-Calibrate" tool that plays a click and records it to automatically calculate the system latency.
+  - **Compensation formula:** `outputLatency + baseLatency` (read from the AudioContext at stop time) + cached per-device calibration delta, or without calibration a `1.25 × outputLatency` hardware heuristic (60 ms if 0), + `extraLatencyMs` fine-tune. *(Past: manual global latency value; fixed `HW_COMP_MS` 730 → 230 → 171 ms.)*
+  - **Per-device profiles:** `deviceLatencyCache`, keyed by input device + rounded `outputLatency`; a `DeviceChangeBanner` prompts when the device changes.
   - **Raw Recording Mode:** Option to disable audio filtering during recording. Chrome uses `{ exact: false }` constraints + `goog*` WebRTC flags. Firefox uses all three constraints (`echoCancellation: false`, `noiseSuppression: false`, `autoGainControl: false`) with matching `sampleRate`. See `docs/FIREFOX_RAW_AUDIO_RESEARCH.md` for details.
-  - **Auto-Calibrate:** Plays a single 500ms triangular-envelope burst (1kHz, 4% peak amplitude) through speakers, detects the energy peak on the mic input via 1ms sliding-window energy analysis, and computes round-trip latency. Uses same browser-specific raw audio constraints as the recording engine. Level guards warn if signal is too quiet or mic is clipping.
-  - **Pattern Recognition:** The non-regular interval pattern [100, 140, 100, 100, 140]ms creates a unique audio fingerprint that eliminates false positives from echoes, ambient noise, and noise-gate artifacts. Tolerance ±25ms.
-- [x] **Unified Pre-roll Behavior:** 1-bar pre-roll and hard-trimming applied to recordings (start or punch-in). Pre-roll mode can be set to "Always", "Recording Only", or "None". If already playing, recording starts immediately without count-in.
+  - **Calibration (`VisualCalibrationModal`):** Visual test (`VisualCalibrator` — user aligns recorded clicks) and automatic test (`LatencyCalibrator` — looping seeded white-noise probe at 5 descending levels, live `PROBE_CYCLE` stats, auto-stop when stable, cross-correlation per level). Uses the same browser-specific raw-audio constraints as the recording engine.
+  - *(Past: single 500 ms triangular 1 kHz burst with 1 ms energy detection; then a 5-peak `[100, 140, 100, 100, 140]` ms pattern detector with ±25 ms tolerance.)*
+- [x] **Unified Pre-roll Behavior:** 1-bar count-in (playback only) when recording from a stopped transport. Pre-roll mode can be set to "Always", "Recording Only", or "None". If already playing, recording starts immediately without count-in. Each take keeps a per-clip **head** (`headLength`, default 0.5 s) captured from the rolling buffer. *(Past: the pre-roll bar was recorded and hard-trimmed on stop.)*
   - Import audio files at the current playhead (`currentTime`).
 - [x] **Clip Labeling (WaveSurfer Regions):**
   - Use WaveSurfer Regions plugin to display labels (e.g., "Take 1", "Take 2") at the start of each clip.
   - Labels are per-track (Track 1: Take 1, Take 2; Track 2: Take 1).
   - Renaming: Add a "Rename" button to the clip selection menu to allow custom labels. (Note: Rename is planned, "Take N" is implemented)
-- [ ] **Clip Consolidation Workflow (Overlap Solver):**
+- [ ] **Clip Consolidation Workflow (Overlap Solver)** — not implemented:
   - Clips remain as separate, movable entities on the track *until* they overlap.
   - When a new recording, imported clip, or dragged clip overlaps an existing clip on the same track, trigger the Overlap Solver floating menu.
   - Options: Left over Right (crossfade), Right over Left (crossfade), Undo, Record same take again.
@@ -98,7 +101,7 @@ This document tracks the features discussed, planned, implemented, and discarded
   - Default Action: If dismissed without a choice, the new clip fades IN over the old at the start, and OUT under the old at the end.
 - [x] **Clip Management:**
   - Delete individual clips; select clips via double-click.
-- [x] **Precise Clip Syncing Tool (Inline):**
+- [x] **Precise Clip Syncing Tool (`TakeBar`, formerly `SyncTool`; opened by double-click or long-press on a clip):**
   - +/- time offset buttons for fine-grained alignment.
   - Loop playback around the selected clip for auditioning.
 - [x] **Envelope Visual Refinement:**
@@ -126,7 +129,7 @@ This document tracks the features discussed, planned, implemented, and discarded
   - Cues displayed in transport bar and sidebar.
   - Bar.Beat display in transport.
 - [x] **Mobile-Friendly Layout:**
-  - Reduced track heights (50px normal, 80px expanded) to maximize vertical space on small screens.
+  - Elastic track heights (min 40 px) filling the available space. *(Past: fixed 50 px normal / 80 px expanded.)*
 - [ ] **Paged Visualization (Planned):**
   - Implement a "paged" waveform renderer that only demands CPU when changing "page".
   - Background preparation of the next/previous page using a "frame buffer" to optimize CPU spikes during scrolling.

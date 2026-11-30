@@ -1,33 +1,38 @@
 # Project Specifications
 
+> **Status (reconciled with code 2026-11-30).** Past architectures and defaults referenced
+> by older revisions of this file are collected in `ARCHITECTURE_HISTORY.md`.
+
 ## Overview
-A web-based multitrack audio recorder and editor designed for seamless playback, recording, and arrangement of audio clips in the browser.
+AWNN is a web-based **Song Builder** for choirs: record separate voices (Instruments, Sopranos, Altos, Tenors, Basses) into a multitrack over a click track, assign lyrics to voices, sync lyrics to audio, and export `.awnn` projects consumed by the separate Rehearsal app.
 
 ## Tech Stack
-* **Frontend Framework:** React 18+ with TypeScript
-* **Build Tool:** Vite
-* **Styling:** Tailwind CSS
-* **State Management:** Zustand
-* **Audio Engine:** `wavesurfer.js` (v7+) and `wavesurfer-multitrack`
+* **Frontend Framework:** React 19 with TypeScript 5
+* **Build Tool:** Vite 5 (multi-entry: app + `tests/calibration-test/`)
+* **Styling:** Tailwind CSS 4
+* **State Management:** Zustand 5 with `mutative` middleware, persisted to IndexedDB via `localforage`
+* **Audio Engine:** Custom `MultiTrack` + `WebAudioPlayer` (`src/lib/multitrack/`) on top of `wavesurfer.js` 7 for waveform rendering; AudioWorklets for recording, metronome and calibration. *(Past: stock `wavesurfer-multitrack` — the package is still installed.)*
+* **Project files:** JSZip (`.awnn` = zip of `metadata.json` + WAVs)
+* **Backend:** none for the editor itself; optional Vercel serverless functions in `api/` (feedback chat, debug-log upload) backed by Vercel Blob
 * **Icons:** `lucide-react`
 
 ## Architecture
 * **Global State (`useStore.ts`):** Manages the source of truth for tracks, phrases (clips), envelope nodes, playback state (isPlaying, currentTime, duration), and UI state (zoom, active track, locks).
 * **ModalShell (`src/components/modals/ModalShell.tsx`):** A generic modal wrapper providing consistent backdrop (blur + click-to-close), header with title + X close button, and a CSS `columns-2` content area at the `sm:` breakpoint. Modals pass content as flat `<div>` children; CSS columns auto-distribute them into 2 balanced columns via `break-inside: avoid`. This eliminates per-modal column layout logic — modals must NOT use their own grid/flex column layout at the top level.
-* **Audio Engine Hook (`useAudioEngine.ts`):** Acts as the bridge between the React state and the imperative `wavesurfer-multitrack` instance. It handles:
-  * Initializing the multitrack player with a shared `AudioContext` and `WebAudioPlayer` for stability.
+* **Audio Engine Hook (`useAudioEngine.ts`):** Acts as the bridge between the React state and the imperative custom `MultiTrack` instance. It handles:
+  * Creating the single shared `AudioContext` (also exposed as `window.__audioContext`) and initializing the multitrack player with `WebAudioPlayer` instances.
   * Synchronizing React state changes (play/pause, volume, mute, solo) to the audio engine.
-  * **Automation Loop:** A high-resolution `requestAnimationFrame` loop (10ms) that:
+  * **Automation Loop:** A `requestAnimationFrame` poll loop (store updates throttled to ~10 fps) that:
     * Polls the engine's current time.
     * Interpolates volume envelope values for each track based on the current time.
     * Applies the calculated volume (base volume * envelope value) to individual `WaveSurfer` instances.
-  * Recording audio via the `MediaRecorder` API with high-resolution timing and latency compensation.
+  * Wiring `RecordingEngine` (AudioWorklet capture, latency compensation — see `RECORDING_LOGIC.md`) and `MetronomeEngine`. *(Past: `MediaRecorder`.)*
   * Dynamic layout synchronization via CSS variables and `setOptions` calls to keep waveforms centered during track expansion.
 * **Envelope Editor (`EnvelopeEditor.tsx`):** A transparent SVG overlay that:
   * Maps envelope nodes to timeline coordinates based on `zoom` and `scrollLeft`.
   * Provides interactive node manipulation (add, drag, delete).
   * Synchronizes with the multitrack viewport's scroll events for perfect alignment.
-* **Clip Consolidation Workflow:**
+* **Clip Consolidation Workflow — PLANNED, not implemented** (no overlap/crossfade code exists; see "Planned" in `AUDIO_LOGIC_SPECS.md`):
   * **Trigger:** When a clip is recorded, imported, or dragged such that it overlaps another clip on the same track.
   * **Process:** The workflow pauses and prompts the user to resolve overlaps sequentially.
   * **Resolution Options:** Overwrite (destructive cut), Overdub (mixdown), or Crossfade Editor (manual adjustment of linear fade-in/out sliders).
@@ -38,8 +43,8 @@ A web-based multitrack audio recorder and editor designed for seamless playback,
 1. **Multitrack Rendering:** Visual representation of multiple audio tracks with waveforms.
 2. **Playback Controls:** Global Play/Pause, Seek, and Time tracking.
 3. **Track Controls:** Volume sliders, Mute, Solo (via long-press on Mute), Record (per-track), and active track selection.
-4. **Audio Recording:** Ability to record audio from the user's microphone directly into a track via its dedicated record button. **Unified Pre-roll Behavior:** Every recording session includes an optional 1-bar pre-roll for buffer and UI stabilization. The pre-roll mode can be set to "Always", "Recording Only", or "None". Recording actually begins 1 bar before the intended punch-in point (if pre-roll is enabled), and this pre-roll portion is "hard trimmed" upon stopping. If the application is already playing when recording is initiated, recording starts immediately at the current playhead position without any count-in, regardless of the pre-roll mode setting. This applies to all recordings, whether starting at Bar 1 or punching in at Bar 2 and beyond. This reduces synchronization issues to a single "track syncing" problem relative to the rendered metronome.
-5. **Latency Compensation:** Includes a Settings UI with a manual input field for the latency value and an "Auto-Calibrate" tool that plays a single 500ms triangular-envelope burst (1kHz, 4% peak amplitude) through speakers and detects the energy peak on the mic input via 1ms sliding-window energy analysis in a dedicated AudioWorklet (`calibration.worklet.js`). Chrome uses `{ exact: false }` constraints + `goog*` WebRTC flags for raw audio; Firefox uses all three constraints (`echoCancellation: false`, `noiseSuppression: false`, `autoGainControl: false`) with matching `sampleRate`. See `docs/FIREFOX_RAW_AUDIO_RESEARCH.md` for details. Level guards warn if the signal is too quiet or the mic is clipping. The visual playhead position is also compensated by the browser's `outputLatency` to ensure it matches the audible sound. Each track also supports a manual `offset` for fine-grained timing adjustments.
+4. **Audio Recording:** Record from the microphone into a track via its per-track record button, using an always-on AudioWorklet rolling buffer. **Pre-roll** (`Always` / `Recording Only` / `None`) controls whether playback seeks back one bar for a count-in when recording from a stopped transport; recording while already playing starts immediately at the playhead. Each take keeps a short **head** (`headLength`, default 0.5 s) of audio from before the punch-in point, which is part of the clip and plays back. Full logic: `RECORDING_LOGIC.md`. *(Past: the pre-roll bar was captured and then "hard trimmed" on stop.)*
+5. **Latency Compensation:** Recorded clips are shifted earlier by `outputLatency + baseLatency` (read from the AudioContext at stop time) plus either a cached per-device calibration delta or, without calibration, a `1.25 × outputLatency` hardware heuristic (60 ms when `outputLatency` is 0), plus the user's `extraLatencyMs` fine-tune. Calibration lives in `VisualCalibrationModal`: a **visual** test (`VisualCalibrator`, user aligns recorded clicks) and an **automatic** test (`LatencyCalibrator`: looping seeded white-noise probe at 5 descending levels, cross-correlated per level, via `calibration.worklet.js`). Results are stored per device in `deviceLatencyCache`. Raw audio: Chrome uses `{ exact: false }` constraints + `goog*` WebRTC flags; Firefox uses all three constraints set to `false` with matching `sampleRate` (see `FIREFOX_RAW_AUDIO_RESEARCH.md`). The visual playhead is compensated by `outputLatency`; each track also has a manual `offset`. *(Past: single 500 ms triangular burst, then a 5-peak `[100,140,100,100,140]` ms pattern detector, and a fixed `HW_COMP_MS` — see `ARCHITECTURE_HISTORY.md`.)*
 
    **Calibration Test Harness (`tests/calibration-test/`):** An isolated test bed for measuring round-trip audio latency using 6 algorithms, independent from the production `LatencyCalibrator`. Designed for real-world conditions (Bluetooth headsets, noise gates, browser AEC). See `docs/CALIBRATION_TEST.md` for complete architecture and decisions.
 
@@ -96,7 +101,8 @@ A web-based multitrack audio recorder and editor designed for seamless playback,
           - If no `V` (default `[ALL]`): insert `X` at `startChar`, then forward scan.
        4. **Forward scan:** Starting after the word (`endChar`), scan forward (cross-line, EOF) and remove every `X` tag encountered until a **different** voicing tag `Y` (`Y ≠ X`) appears. Stop at `Y`.
        5. **Cleanup:** `setLyricsCleanText` performs line-by-line duplicate removal as a safety net (e.g., `[S]Hello [S]World` → `[S]Hello World`).
- 19. **AWNN Project IO:** Projects (including the Base64-encoded recorded audio buffers, cues, BPM, and lyrics) can be fully exported/imported as a unified `.awnn` (JSON) representation.
+       6. **No empty voicings (invariant, enforced in `store.setLyricsText` via `collapseEmptyVoicings`):** a voicing never changes without at least one word. If two voicing tags have no word between them (only whitespace, newlines, `[T:…]` or section tags), the earlier one is removed — the last one wins: `[S] [A] Hello` → `[A] Hello`. A trailing tag at the very end of the text is kept. *(Past: `[X] [ALL]` and `[ALL] [X]` both collapsed to `[ALL]`, and a cleanup regex collapsed tag runs while also deleting time/section tags in between.)*
+ 19. **AWNN Project IO:** Projects (audio, cues, BPM, lyrics, settings) are exported/imported as a `.awnn` ZIP (`metadata.json` + `audio/<trackId>_<i>.wav`, deflate) via `src/audio/project/projectIO.ts`. *(Past: a single JSON with Base64-encoded audio.)*
  20. **LVL (Landscape Lyrics Sidebar) Layout (2026-05-18):**
      * Tracks are always single-row in lyrics mode (no double-row even at large track heights).
      * A `ResizeObserver` on the aside detects whether tracks + combo bar have vertical room:
@@ -134,7 +140,7 @@ A responsive 2-row layout activates. No `min-h` constraint — height determined
 
 The `flex-[5]` / `flex-[3]` ratios distribute available space proportionally. Left and center columns share equal weight (5 each), right column gets slightly less (3). Right column items use `justify-end` to sit flush right.
 
-### Narrow Portrait (>=500px CSS width, orientation portrait) (cont.)
+### Narrow Portrait (<500px CSS width, orientation portrait) (cont.)
 TimeDisplay is at the very bottom of the center column, pushed down by a `flex-1` wrapper around the transport buttons.
 
 ### Play Button Sizing
@@ -147,5 +153,6 @@ All head toolbar buttons use the centralized `toolbarBtn(isSquare, extra)` funct
 `cn(btnClassBase, "flex items-center justify-center rounded transition-colors shrink-0", isSquare && "aspect-square", extra)`
 
 ## Known Limitations / Workarounds
-* `wavesurfer-multitrack` does not reliably emit `timeupdate` events in all environments, so a safe `requestAnimationFrame` polling mechanism is used to update the global `currentTime`.
-* Imported audio files currently default to a start position of 0:00.
+* The transport time is polled in a `requestAnimationFrame` loop rather than relying on `timeupdate` events (originally because stock `wavesurfer-multitrack` did not emit them reliably).
+* Recording can lose a take when paused/stopped very early (`_flush()` returns no data) — see "Known issue" in `RECORDING_LOGIC.md` and `SINGLE_CLOCK_MIGRATION.md`.
+* Imported audio files are placed at the current playhead (`ImportAudioModal`). *(Past: always at 0:00.)*

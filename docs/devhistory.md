@@ -721,6 +721,8 @@ currentTime + startupDelayMs
 
 ## L. Latency Compensation Refactor (May 2026)
 
+> **Later superseded:** the relative `frameOffset` anchor was replaced by an absolute `recordingStartFrame` (§V), the store-based latency read by a direct AudioContext read (§P), and `HW_COMP_MS = 171` by the `defaultHWCompMs()` heuristic (§W).
+
 ### Problems
 1. **`processorOptions.headLength` always undefined** — the worklet constructor never received options, so `_headLength` defaulted to 1.0s instead of the intended 0.5s. This added 500ms of excess head audio to all recordings. The 730ms `HW_COMP_MS` magic constant accidentally compensated for this (500ms head bug + 230ms real latency).
 2. **`punchInUserTime_Real` removed without pre-roll offset** — the anchor switched from `punchInUserTime_Real × sr` (a future frame accounting for startupDelay + pre-roll) to raw `currentFrame` (no offset). Count-in=always clips appeared 1 bar (2s) late because the anchor was set before pre-roll played.
@@ -765,6 +767,8 @@ AudioContext → setAudioContextLatency → store
 - `docs/AUDIO_LOGIC_SPECS.md`, `docs/RECORDING_LOGIC.md`, `TODO.md`, `AGENTS.md` — documentation updates
 
 ## M. Stale `outputLatencyMs` on First Recording
+
+> **Resolved** — the planned fix below was applied; see §P.
 
 ### Problem
 The first recording in a session has `latencyCompMs ≈ 190` while all subsequent recordings show 228-231. This causes the first clip to be placed ~38ms later on the timeline than later clips.
@@ -1325,4 +1329,98 @@ This finding shaped the entire calibration test strategy:
 ### Documentation
 - `docs/FIREFOX_RAW_AUDIO_RESEARCH.md` — Detailed research findings
 - `docs/CALIBRATION_TEST.md` — AEC strategy section
-- `tests/calibration-test/main.ts` — Platform-aware constraints in `getUserMedia` calls<｜end▁of▁thinking｜>
+- `tests/calibration-test/main.ts` — Platform-aware constraints in `getUserMedia` calls
+
+## W. Hardware-Latency Heuristic & Docs Reconciliation (recorded 2026-11-30)
+
+### Hardware compensation heuristic (commits `51855c8` 2026-05-25, `7d3e799` 2026-06-05)
+The fixed `HW_COMP_MS = 171` (§L) was replaced by `defaultHWCompMs(outputLatencyMs)` in
+`RecordingEngine.ts`: `60` ms when `outputLatency` is 0 (Firefox does not report it), otherwise
+`round(1.25 × outputLatencyMs)`. It is only used when no per-device calibration profile exists in
+`deviceLatencyCache`; `7d3e799` propagated the cache to the engine, unified the calibration
+modals into `VisualCalibrationModal`, and added `DeviceChangeBanner`. The store default
+`headLength` has been 0.5 s since `e6eb6d7` (2026-05-17) — the 1.0 s value in older sections is the
+worklet/`WebAudioPlayer` fallback and a past documentation default.
+
+### Pause-during-recording bug and the single-clock plan
+With the §V design the main thread computes `recordingStartFrame` and the worklet adopts it
+verbatim, so the §V `timeError` correction is ≈ 0 and cannot detect a late `START_RECORDING`.
+When the frames disagree, `_flush()` drops every chunk as older than `headCutoffFrame`
+(`totalLength: 0`). The §38 `cleanup()` safety net prevents a stuck record state but the take is lost.
+`docs/SINGLE_CLOCK_MIGRATION.md` (branch `only1clock`) plans the fix: the worklet latches its own
+`currentFrame` on the first `process()` after `START_RECORDING`. `src/audio/recording/buffer-core.ts`
+(+ tests) was extracted as a testable mirror of the flush logic. **Not yet implemented.**
+
+### Docs reconciliation
+- New `docs/ARCHITECTURE_HISTORY.md` collects every superseded recording/latency/metronome/playback
+  design and past default.
+- `RECORDING_LOGIC.md` and `AUDIO_LOGIC_SPECS.md` rewritten to the current code; Overlap Solver,
+  Focus Mode, Crossfade Editor and edge trimming are marked **Planned (not implemented)**.
+- `AUDIO_ENGINE_WORKLET_MIGRATION.md` / `CHANGELOG_AUDIO_ENGINE.md` marked historical (v0.9.0).
+- `SPECS.md`, `FEATURES.md`, `ADAPTIVE_UI_*.md`, `RAW_AUDIO_WIZARD.md`, `PERFORMANCE_PLAN.md`,
+  `TODO.md` updated, keeping superseded behaviour as *(Past: …)* notes.
+
+### TakeBar Reset fix (2026-11-30)
+Reset re-derived the clip start from `originalAnchoredFrame / sampleRate − secondsPerBar − headLength`.
+Since §L/§V the anchor is an absolute AudioContext frame (time since the context was created), so the
+result had no relation to the timeline, ignored latency compensation, and was clamped to ≥ 0 (dropping
+pre-roll heads). Reset now restores the stored `originalStartPosition` through `updatePhrasePosition`
+(envelope nodes follow, negative positions kept) and resets `anchoredFrame` to `originalAnchoredFrame`.
+The button is hidden for clips without `originalStartPosition`.
+
+### Anchor drift on repeated moves (2026-11-30)
+`updatePhrasePosition` set `anchoredFrame = originalAnchoredFrame + delta × sr`, where `delta` was only the
+latest move, so after two or more nudges the anchor no longer matched the clip. It now uses the total
+displacement `newPosition − originalStartPosition`. `anchoredFrame` is metadata (not used by playback),
+so this had no audible effect.
+
+
+## X. Lyrics Editor — Caret Fixes (2026-11-30)
+
+### Painting the previous word
+Caret→word expansion used `/(\S+)\s*$/` on the text before the caret, which matched the previous
+word across trailing whitespace but only stepped back by the word's length — `Hello |World` painted
+`ello World` (`H[S] ello World`). Replaced in both paths (`getSelectedCharRange`, pending-paint in
+`LyricsBuilder.handleInput`) by `expandCaretToWord()` (`lyricsCore.ts`, unit-tested): caret touching a
+word → that word; caret in whitespace → next word on the same line (tags skipped). The pending
+"paint on first keystroke" path previously never fired when the caret touched a word; it now does.
+
+### Caret offsets & section-tag placement
+`getSelectedCharRange` built its own char map that ignored carets whose container is a line `<div>`
+(empty lines, after chips/section headers, some line ends) and `<br>`s, returning offset 0 — section
+tags were inserted at the top. New `getCharOffset()` serializes the DOM up to the caret with the same
+`serializeEditor` used for saving, so offsets match by construction. The caret is tracked on every
+`selectionchange` (`setLastCaretPos`) instead of only on pointer-up, so keyboard moves count and the
+palette / section buttons work after the editor loses focus.
+
+Section tags are now inserted on their own line **above** the caret's line, leaving it intact.
+*(Past: `before\n[Tag]\nafter` split at the caret.)*
+
+### Always-visible caret
+The native caret is hidden (`caret-color: transparent`) and replaced by a blinking 2 px overlay
+(`.lyrics-caret`, `mix-blend-mode: difference`) positioned from the tracked offset, so it stays
+visible when focus moves to toolbars and on coloured voice zones. After each re-render (painting,
+section tags) the caret offset is shifted by the length change if the edit happened at/before it,
+and restored into the DOM when the editor is focused.
+
+### No empty voicings (2026-11-30)
+Rule: a voicing must never change without at least one word assigned to it. `collapseEmptyVoicings()`
+(`lyricsCore.ts`, unit-tested) drops any voicing tag followed by another voicing tag with no word in
+between (whitespace, newlines, `[T:…]` and section tags don't count as words); the last voicing wins.
+It runs inside `store.setLyricsText`, so every write path obeys it (palette taps, Spree, typing/blur,
+auto-sync, section tags, anchors). Typical source of the bug: `applyTagToSelection` re-inserting the
+end tag right before an existing tag (`[B] Hello [S] [A] World`). `cleanupLyrics` now uses the same
+function; its old `[ALL]`-wins rules and the run-collapsing regex (which also deleted time/section
+tags) were removed. Caret preservation after re-render now diffs prefix *and* suffix, so removals
+after the caret no longer shift it.
+
+### Section tags treated as voicings (2026-11-30)
+`findPrevTag()` matched any bracketed tag, so a section header (`[Chorus]`, `[Outro]`…) or time tag
+right before the painted word was taken as "the previous voicing": `applyTagToWord` replaced the header
+with the new voicing, and `applyTagToSelection` re-inserted the header after the word —
+`[Chorus]⏎Hello world` → `[A]⏎Hello [Chorus] world` (the word appeared to jump above the header).
+`findPrevTag` now takes `tagColorMap` and only returns voicing tags. `applyTagToSelection` also restores
+the previous voicing directly before the next real word (skipping whitespace, newlines and
+section/time tags; skipped if a voicing already follows or no word follows) instead of right after the
+selection (`Hello[S]  world`), and computes that position after accounting for tags removed from
+inside the selection. Regression tests in `lyricsCore.test.ts`.

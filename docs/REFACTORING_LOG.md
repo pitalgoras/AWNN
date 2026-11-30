@@ -1,5 +1,11 @@
 # Refactoring Log - Audio Engine Modularization
 
+> **HISTORICAL (May 2026).** Describes the modularization and the MediaRecorder → AudioWorklet
+> transition at the time. The MediaRecorder fallback, session-ID `onstop` guard, `globalLatencyMs`,
+> WaveSurfer masking plan and `startPos = punchInUserTime − 1.0` temporary fix are all past.
+> File names `timeUtils.ts` / `projectPersistence.ts` are now `timeFormat.ts` / `projectIO.ts`.
+> Current behaviour: `RECORDING_LOGIC.md`; overview: `ARCHITECTURE_HISTORY.md`.
+
 ## Overview
 Modular refactoring of `useAudioEngine.ts` (1200+ lines) into separate modules for better maintainability.
 
