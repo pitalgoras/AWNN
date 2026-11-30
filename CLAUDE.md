@@ -1,0 +1,63 @@
+# CLAUDE.md
+
+This file provides guidance to Claude Code (claude.ai/code) when working with code in this repository.
+
+## Project
+
+AWNN is a browser-based **Song Builder**: it records separate voices (S/A/T/B + instruments) into a multitrack, edits lyrics with voice assignment, syncs lyrics to audio, and exports `.awnn` project files consumed by a separate Rehearsal app. Stack: React 19, TypeScript 5, Vite 5, Tailwind 4, Zustand 5, WaveSurfer.js 7. Deployed on Vercel.
+
+Additional (local-only, gitignored) agent context may exist in `context/AGENTS.md` and `context/SESSION_START.md` — read them if present.
+
+## Commands
+
+```bash
+npm run dev        # Vite dev server
+npm run build      # tsc && vite build  (type-check first, then bundle)
+npm run lint       # eslint . --fix
+npm run test       # vitest run (all tests)
+npx vitest run src/audio/recording/buffer-core.test.ts   # single test file
+npx vitest run -t "test name"                            # single test by name
+```
+
+- CI (`.github/workflows/ci.yml`, macOS, Node 20) runs `npm ci && npm run build && npm run test` on pushes/PRs to `main`.
+- `tsconfig.json` only includes `src/` and **excludes `*.test.ts`**, so `npm run build` does not type-check tests or the `tests/` harnesses; vitest compiles tests separately.
+- Formatting (`.prettierrc.json`): 4-space indent, single quotes, trailing commas, semicolons.
+
+## Architecture
+
+### No router, one store, one engine hook
+- `src/App.tsx` is the root: toolbar (three responsive layouts via `useToolbarContext`, sharing `render*` helper functions), transport, timeline, modals. View modes `mixer`/`lyrics` are toggled by store `appMode`; waveforms stay mounted across modes so audio isn't interrupted.
+- The `/admin/feedback` view is selected by `location.pathname` in `App.tsx`; `vercel.json` rewrites that path to `/`.
+- `src/store/useStore.ts` is the single Zustand store (transport, tracks, phrases, cues, latency, lyrics, UI, engine state) using the `mutative` middleware — mutate the draft directly. `persist` partializes settings to IndexedDB through `localforage`. The `metronome` track is a special, non-recordable track in the default track list.
+- `src/hooks/useAudioEngine.ts` is the lifecycle orchestrator: it owns the `AudioContext` (also exposed as `window.__audioContext` for latency reads), initializes the custom MultiTrack, runs the UI poll rAF loop (~10fps), and syncs store ↔ engine. Don't create an `AudioContext` elsewhere in the app.
+
+### Audio path
+- `src/lib/multitrack/` is a custom `MultiTrack` + `WebAudioPlayer` (replacing `wavesurfer-multitrack` behavior) for seeking, looping, envelopes and sample-accurate sync. Its own `startSync()` rAF loop schedules playback at 60fps — distinct from the UI poll loop in `useAudioEngine`.
+- Recording is **AudioWorklet-only** (no MediaRecorder). Worklets are plain JS in `public/worklets/` and loaded by URL via `audioWorklet.addModule('/worklets/...')`, so they are not type-checked or bundled.
+  - `src/audio/recording/RecordingEngine.ts` ↔ `recorder.worklet.js` (rolling buffer, pre-roll head capture, flush)
+  - `src/audio/metronome/MetronomeEngine.ts` ↔ `metronome.worklet.js`
+  - `src/lib/audio/LatencyCalibrator.ts` / `src/audio/calibration/` ↔ `calibration.worklet.js`
+- `src/audio/recording/buffer-core.ts` is a pure-TS mirror of the recorder worklet's buffer/flush logic so it can be unit-tested. If you change the flush/head-cutoff logic in `recorder.worklet.js`, keep `buffer-core.ts` and its test in sync.
+- **Two timelines:** *UserTime* (what the UI shows, Bar 1 = 0, pre-roll bar negative; phrase `startPosition` is stored in it) and engine *RealTime* = UserTime + `secondsPerBar`. Mixing them up is the classic sync bug in this codebase.
+- **Recording anchor (current, devhistory §V):** the main thread sends an absolute `recordingStartFrame` in `START_RECORDING`; at stop, `startPos = punchInUserTime + timeError − headLength − latencyCompMs/1000`. Latency comp reads `outputLatency`/`baseLatency` directly from the AudioContext at stop time, plus a cached per-device profile delta or the `defaultHWCompMs()` heuristic. Full flow: `docs/RECORDING_LOGIC.md`.
+- **Planned, not implemented:** `docs/SINGLE_CLOCK_MIGRATION.md` (worklet latches its own start frame) — the fix for empty takes when pausing early in a recording. Don't describe it as done.
+
+### Other parts
+- `src/lib/lyrics*.ts` — lyrics parsing (`lyricsCore`), DOM rendering, formatting; UI in `src/components/LyricsBuilder.tsx`.
+- `src/audio/project/projectIO.ts` — `.awnn` save/load (JSZip).
+- `src/feedback/` + `api/feedback/*.ts` — in-app feedback chat; the `api/` folder is Vercel serverless functions storing JSON in Vercel Blob.
+- `tests/calibration-test/` and `tests/raw-audio-wizard/` are standalone browser harnesses (own `index.html` + `main.ts`), not vitest suites. The calibration harness is a separate Rollup input in `vite.config.ts`; open via the dev server (e.g. `/tests/calibration-test/index.html`).
+
+### Gotchas
+- Path alias `@/*` maps to the **project root**, not `src/` (use `@/src/...`).
+- `cn()` (`clsx` + `tailwind-merge`) lives in `src/lib/utils.ts`.
+- Known stubs: `getMultitrackTime` / `seekTo` in `useStore.ts` are stubs/undefined; `undoAndReRecord` and `lastRecordingRef` in `useAudioEngine.ts` are dead exports.
+
+## Docs
+Design/spec docs live in `docs/`: `SPECS.md`, `FEATURES.md`, `AUDIO_LOGIC_SPECS.md`, `RECORDING_LOGIC.md` (current recording flow), `SINGLE_CLOCK_MIGRATION.md` (planned), `CALIBRATION_TEST.md`, `devhistory.md` (chronological decisions).
+- Superseded designs and past defaults (MediaRecorder, `frameOffset`, `HW_COMP_MS = 171`, `headLength` 1.0 s, Base64 `.awnn`, inch breakpoints, …) are collected in `docs/ARCHITECTURE_HISTORY.md`. When the docs change behaviour, keep the old version as a *(Past: …)* note or move it there rather than deleting it.
+- `AUDIO_ENGINE_WORKLET_MIGRATION.md`, `CHANGELOG_AUDIO_ENGINE.md` and `REFACTORING_LOG.md` are historical. Overlap Solver / Focus Mode / Crossfade Editor are specified but not implemented.
+
+## Working rules (from project agent instructions)
+- Never delete untracked files or overwrite local modifications (checkout/restore/reset/pull) without asking; check `git status` first.
+- Never commit unless explicitly asked.
