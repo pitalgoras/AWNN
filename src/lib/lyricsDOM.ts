@@ -1,5 +1,5 @@
 import type { ParsedLine, TagPreviewMode } from './lyricsCore';
-import { applyTagToWord, applyTagToSelection } from './lyricsCore';
+import { applyTagToWord, applyTagToSelection, expandCaretToWord } from './lyricsCore';
 import { TAG_COLOR_MAP, getContrastColor, getTagLabel } from './utils';
 
 interface ZoneGroup { colorId: string; elements: ParsedLine['elements'] }
@@ -263,17 +263,7 @@ export function getSelectedCharRange(root: HTMLElement, expandWords = true): { s
   }
 
   if (expandWords && start === end) {
-    const fullText = serializeEditor(root);
-    const textBefore = fullText.slice(0, start);
-    const textAfter = fullText.slice(end);
-    const wordStart = textBefore.match(/(\S+)\s*$/);
-    const wordEnd = textAfter.match(/^(\S+)/);
-    if (wordStart) {
-      start = Math.max(0, start - wordStart[1].length);
-    }
-    if (wordEnd) {
-      end = end + wordEnd[1].length;
-    }
+    ({ start, end } = expandCaretToWord(serializeEditor(root), start));
   }
 
   return { start, end };

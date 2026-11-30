@@ -1,7 +1,7 @@
 import React, { useState, useMemo, useRef, useEffect, useCallback } from 'react';
 import { useStore } from '../store/useStore';
 import { cn } from '../lib/utils';
-import { buildTagColorMap, parseLyrics, applyTagToWord, applyTagToSelection, cleanupLyrics, postProcessSpaceColors } from '../lib/lyricsCore';
+import { buildTagColorMap, parseLyrics, applyTagToWord, applyTagToSelection, cleanupLyrics, postProcessSpaceColors, expandCaretToWord } from '../lib/lyricsCore';
 import { renderRawToDOM, serializeEditor, getSelectedCharRange, setEditorRef, isPaintPending, clearPaintPending, isSectionTagNode, findNextWord } from '../lib/lyricsDOM';
 import type { TagPreviewMode } from '../lib/lyricsCore';
 import { Anchor, Wand2, Eye, EyeOff, List } from 'lucide-react';
@@ -205,14 +205,9 @@ export const LyricsBuilder: React.FC<Props> = ({ startRecording, stopRecording }
     if (isPaintPending() && state.activeTagId) {
       clearPaintPending();
       const currentRaw = serializeEditor(editorRef.current);
-      const range = getSelectedCharRange(editorRef.current);
+      const range = getSelectedCharRange(editorRef.current, false);
       if (range && range.start === range.end) {
-        const textBefore = currentRaw.slice(0, range.start);
-        const textAfter = currentRaw.slice(range.start);
-        const wordStartMatch = textBefore.match(/(\S+)\s*$/);
-        const wordEndMatch = textAfter.match(/^(\S+)/);
-        const wordStart = wordStartMatch ? range.start - wordStartMatch[1].length : range.start;
-        const wordEnd = wordEndMatch ? range.start + wordEndMatch[1].length : range.start;
+        const { start: wordStart, end: wordEnd } = expandCaretToWord(currentRaw, range.start);
         if (wordStart < wordEnd) {
           const tagColorMap = buildTagColorMap(state.customTags);
           const newRaw = applyTagToWord(currentRaw, wordStart, wordEnd, state.activeTagId, tagColorMap);

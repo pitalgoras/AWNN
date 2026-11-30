@@ -93,6 +93,36 @@ export function findPrevTag(raw: string, position: number): { tag: string; index
   return last;
 }
 
+/**
+ * Expand a collapsed caret position to the word it should paint.
+ * - Caret touching/inside a word (non-space char immediately before it): that word.
+ * - Caret in whitespace (or at line start): the next word on the same line,
+ *   skipping spaces/tabs and bracketed tags.
+ * - No word available: returns the collapsed caret unchanged.
+ */
+export function expandCaretToWord(raw: string, pos: number): { start: number; end: number } {
+  const before = raw.slice(0, pos);
+  const touching = before.match(/(\S+)$/);
+  if (touching) {
+    const after = raw.slice(pos).match(/^(\S+)/);
+    return { start: pos - touching[1].length, end: pos + (after ? after[1].length : 0) };
+  }
+  let i = pos;
+  while (i < raw.length && raw[i] !== '\n') {
+    if (raw[i] === ' ' || raw[i] === '\t') { i++; continue; }
+    if (raw[i] === '[') {
+      const close = raw.indexOf(']', i);
+      if (close === -1) break;
+      i = close + 1;
+      continue;
+    }
+    const start = i;
+    while (i < raw.length && /\S/.test(raw[i])) i++;
+    return { start, end: i };
+  }
+  return { start: pos, end: pos };
+}
+
 export function removeTagsInRange(raw: string, start: number, end: number, tagColorMap: Record<string, string>): string {
   const before = raw.slice(0, start);
   const middle = raw.slice(start, end);
