@@ -214,19 +214,18 @@ export const TakeBar: React.FC = () => {
 
       {/* Row 2: Actions */}
       <div className="flex items-center gap-2 pt-2 border-t border-gray-700">
-        {selectedPhrase.originalAnchoredFrame !== undefined && selectedPhrase.originalAnchoredFrame !== 0 && (
+        {selectedPhrase.originalAnchoredFrame !== undefined && selectedPhrase.originalAnchoredFrame !== 0 && selectedPhrase.originalStartPosition !== undefined && (
           <>
             <button
               onClick={() => {
-                const state = useStore.getState();
-                const anchorFrame = selectedPhrase.originalAnchoredFrame;
-                const sampleRate = state.sampleRate;
-                const beatsPerSecond = (state.bpm || 120) / 60;
-                const secondsPerBar = (1 / beatsPerSecond) * (state.timeSignature?.[0] || 4);
-                const newStartPosition = (anchorFrame / sampleRate) - secondsPerBar - selectedPhrase.headLength;
+                // Restore the exact position computed at record time (includes
+                // timeError + latency compensation). Re-deriving it from the
+                // absolute AudioContext anchor frame is not possible.
+                // updatePhrasePosition shifts envelope nodes with the clip and
+                // allows negative (pre-roll) positions for recorded clips.
+                updatePhrasePosition(selectedTrack.id, selectedPhrase.id, selectedPhrase.originalStartPosition!);
                 updatePhrase(selectedTrack.id, selectedPhrase.id, {
-                  anchoredFrame: anchorFrame,
-                  startPosition: Math.max(0, newStartPosition)
+                  anchoredFrame: selectedPhrase.originalAnchoredFrame,
                 });
               }}
               className="px-2 py-1 bg-gray-700 hover:bg-gray-600 rounded text-[10px] text-white transition-colors"
