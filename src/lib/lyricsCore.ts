@@ -2,6 +2,9 @@ import { TAG_COLOR_MAP } from './utils';
 import { normalizeVoicingTag } from './lyricsFormat';
 import type { VoiceTag } from './utils';
 
+/** Palette value for the eraser tool (never written into the text). */
+export const ERASER = 'eraser';
+
 export type TagPreviewMode = 'hidden' | 'chip' | 'full';
 
 export interface ParsedElement {
@@ -33,7 +36,7 @@ export function isVoicingTag(tagText: string, tagColorMap: Record<string, string
   return tagColorMap[tagText] !== undefined;
 }
 
-const TOKENIZE_RE = /(\[T:\d+(\.\d+)?\])|(\[(ALL|S|A|T|B|Acc|S[+&]A|T[+&]B)\])|(\[[A-Za-z][A-Za-z0-9\s\-+&]*?\])|(\n)|([^\s\[\]\n]+)|([ \t]+)/g;
+const TOKENIZE_RE = /(\[T:\d+(\.\d+)?\])|(\[(ALL|S|A|T|B|Acc|S[+&]A|T[+&]B)\])|(\[[A-Za-z][A-Za-z0-9\s\-+&]*?\])|(\n)|([^\s\[\]\n]+)|([ \t ]+)/g;
 
 export function parseLyrics(text: string, tagColorMap: Record<string, string>): ParsedLine[] {
   const list: ParsedLine[] = [];
@@ -218,6 +221,9 @@ export function applyTagToWord(raw: string, startChar: number, endChar: number, 
       if (m[0] === targetTag) {
         output += rest.slice(0, m.index);
         rest = rest.slice(m.index + m[0].length);
+        // Drop the space the tag was inserted with, so no double space is left
+        // behind. (Past: "two  three" after removing "[S] ".)
+        if (rest[0] === ' ' && /\s/.test(output[output.length - 1] ?? '\n')) rest = rest.slice(1);
         voicingTagPattern.lastIndex = 0;
         continue;
       } else {
@@ -280,6 +286,109 @@ export function applyTagToSelection(raw: string, selStart: number, selEnd: numbe
     }
   }
   return out;
+}
+
+/** Remove a tag occupying [start, end), plus one following space when that cannot glue two words. */
+function cutTag(raw: string, start: number, end: number): string {
+  const prevCh = start > 0 ? raw[start - 1] : '\n';
+  if (raw[end] === ' ' && /\s/.test(prevCh)) end++;
+  return raw.slice(0, start) + raw.slice(end);
+}
+
+/**
+ * Remove voicing tags that repeat the voice already active before them
+ * ("[S] Hello [S] World" → "[S] Hello World"). Works across lines. Text before
+ * the first voicing tag has no voice, so a first tag is never redundant.
+ */
+export function dropRedundantVoicings(raw: string, tagColorMap: Record<string, string>): string {
+  let out = raw;
+  let active: string | null = null;
+  const re = /\[[^\]\n]+\]/g;
+  let m: RegExpExecArray | null;
+  while ((m = re.exec(out)) !== null) {
+    if (!isVoicingTagText(m[0], tagColorMap)) continue;
+    const norm = normalizeVoicingTag(m[0]);
+    if (norm === active) {
+      out = cutTag(out, m.index, m.index + m[0].length);
+      re.lastIndex = m.index;
+      continue;
+    }
+    active = norm;
+  }
+  return out;
+}
+
+/**
+ * Paint mode, tap: the voice applies from this word until the next voice
+ * change (or the end of the text) — paint-bucket fill bounded by voice changes.
+ */
+export function fillVoiceFrom(raw: string, wordStart: number, wordEnd: number, tag: string, tagColorMap: Record<string, string>): string {
+  return dropRedundantVoicings(applyTagToWord(raw, wordStart, wordEnd, tag, tagColorMap), tagColorMap);
+}
+
+/**
+ * Paint mode, drag: only the words in [start, end) change; the voice that was
+ * active after them is restored. Text with no voice yet has nothing to restore.
+ */
+export function brushVoice(raw: string, start: number, end: number, tag: string, tagColorMap: Record<string, string>): string {
+  return dropRedundantVoicings(applyTagToSelection(raw, start, end, tag, tagColorMap), tagColorMap);
+}
+
+/**
+ * Paint mode, eraser: remove the voice change that governs `pos` (the last
+ * voicing tag starting at or before it). The previous voice continues.
+ */
+export function eraseVoiceChange(raw: string, pos: number, tagColorMap: Record<string, string>): string {
+  // Search up to the end of the tag when `pos` sits on one, else just past `pos`.
+  const close = raw[pos] === '[' ? raw.indexOf(']', pos) : -1;
+  const limit = close !== -1 ? close + 1 : pos + 1;
+  const prev = findPrevTag(raw, Math.min(raw.length, limit), tagColorMap);
+  if (!prev) return raw;
+  return dropRedundantVoicings(cutTag(raw, prev.index, prev.index + prev.tag.length), tagColorMap);
+}
+
+/** First word starting at or after `fromPos` (skips whitespace and bracket tags, crosses lines). */
+export function findNextWord(raw: string, fromPos: number): { start: number; end: number } | null {
+  for (let i = fromPos; i < raw.length; i++) {
+    if (raw[i] === '[') {
+      const close = raw.indexOf(']', i);
+      if (close === -1) break;
+      i = close;
+      continue;
+    }
+    if (/\s/.test(raw[i])) continue;
+    const start = i;
+    while (i < raw.length && /\S/.test(raw[i]) && raw[i] !== '[') i++;
+    return { start, end: i };
+  }
+  return null;
+}
+
+/** Widen [start, end) so it never cuts a word in half (selections from the editor). */
+export function expandRangeToWords(raw: string, start: number, end: number): { start: number; end: number } {
+  const isWordCh = (c: string | undefined) => c !== undefined && /\S/.test(c) && c !== '[' && c !== ']';
+  while (start > 0 && isWordCh(raw[start - 1]) && isWordCh(raw[start])) start--;
+  while (end < raw.length && isWordCh(raw[end - 1]) && isWordCh(raw[end])) end++;
+  return { start, end };
+}
+
+/** The voice (canonical tag) active at `pos`, or null before the first voicing tag. */
+export function voiceAt(raw: string, pos: number, tagColorMap: Record<string, string>): string | null {
+  const prev = findPrevTag(raw, pos, tagColorMap);
+  return prev ? normalizeVoicingTag(prev.tag) : null;
+}
+
+/**
+ * A voice was waiting and the user started typing at `pos`: put the tag in
+ * front of the typed text ("Hello|" + "W" → "Hello [A] W"). Returns the new
+ * text and how many characters were inserted before `pos` (to move the caret).
+ * Nothing is inserted if that voice is already active there.
+ */
+export function insertVoiceAt(raw: string, pos: number, tag: string, tagColorMap: Record<string, string>): { text: string; inserted: number } {
+  if (voiceAt(raw, pos, tagColorMap) === normalizeVoicingTag(tag)) return { text: raw, inserted: 0 };
+  const needSpaceBefore = pos > 0 && !/\s/.test(raw[pos - 1]);
+  const ins = (needSpaceBefore ? ' ' : '') + tag + ' ';
+  return { text: raw.slice(0, pos) + ins + raw.slice(pos), inserted: ins.length };
 }
 
 export function cleanupLyrics(raw: string, tagColorMap: Record<string, string>): string {

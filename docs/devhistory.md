@@ -1424,3 +1424,38 @@ the previous voicing directly before the next real word (skipping whitespace, ne
 section/time tags; skipped if a voicing already follows or no word follows) instead of right after the
 selection (`Hello[S]  world`), and computes that position after accounting for tags removed from
 inside the selection. Regression tests in `lyricsCore.test.ts`.
+
+## Y. Lyrics Start Panel (2026-12-03)
+
+Empty lyrics now show large buttons for the entry workflows instead of a one-line painting hint, so
+typing and pasting are both first-class starts: Paste lyrics (`navigator.clipboard.readText`, falls back
+to focusing the editor with a manual-paste hint when access is refused), Type lyrics, Import text file,
+and Type while listening (shown only when recordings exist; `LyricsBuilder` receives `playPause` from
+`App`). Pasted/imported text is cleaned by `normalizeLyricsText()` (`lyricsFormat.ts`, unit-tested).
+Chord marks in pasted lyrics are deliberately not handled yet (possible future import/paste filter).
+
+## Z. Lyrics Voicing Workflow — one-use voice buttons (2026-12-03)
+
+Usability review (mobile-first) of the lyrics editor; full design in `docs/LYRICS_VOICING_WORKFLOW.md`.
+A two-mode Edit/Paint design was considered and dropped to avoid mode-locking.
+
+- **Voice buttons:** one use per press. Selection → `brushVoice` now. No selection → `store.pendingVoice`
+  waits; the next editor tap (`hitTestVoiceTap`, pointer-down prevented so no caret/keyboard) applies
+  `fillVoiceFrom`, or the next typed/pasted text gets the tag via `insertVoiceAt` (native
+  `beforeinput`/`input`/`compositionend` listeners, so IME composition is respected). Removed:
+  `paintAtCursor`, the paint-on-first-keystroke path, Spree mode and its long-press.
+- **Undo/redo:** `store.setLyricsText` pushes to `lyricsUndo` (100 steps); cleared on New Song and project
+  load. Eraser via `eraseVoiceChange`. Flash on changed words (`data-color` diff across the re-render),
+  per-line voice bar, `dropRedundantVoicings` after each voicing action.
+- **Typed tags** commit on `]`; **paste** in the editor is plain text (`normalizeLyricsText`).
+- **Bug — words glued after typing:** contenteditable stores typed spaces as U+00A0 in some positions;
+  the tokenizer matched neither word nor space for it and dropped it, so the next re-render glued words.
+  The serializer now emits plain spaces and the tokenizer accepts U+00A0 as a space.
+- **Bug — lyrics mode kicked back to the mixer:** `App.tsx` forced `appMode: 'mixer'` inside the
+  responsive-layout effect, which re-runs on track selection / track count changes. Moved into a
+  mount-only effect. Voice buttons also stop their pointer events from reaching the track row (a row tap
+  selects the track).
+- Verified with unit tests and a scripted headless-Chromium run of the full flow (press, tap, sequential
+  fill, selection, undo/redo, eraser, typing with a waiting voice, typed tags, paste, section header,
+  tap between words, start panel paste/type).
+

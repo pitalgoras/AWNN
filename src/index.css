@@ -31,3 +31,12 @@ div[data-selected="true"] {
   0%, 55% { opacity: 1; }
   55.01%, 100% { opacity: 0; }
 }
+
+/* Lyrics editor: words whose voice just changed (see LyricsBuilder render effect) */
+.lyrics-flash {
+  animation: lyrics-flash 700ms ease-out;
+}
+@keyframes lyrics-flash {
+  0% { box-shadow: 0 0 0 2px #ffffff; filter: brightness(1.5); }
+  100% { box-shadow: 0 0 0 0 transparent; filter: none; }
+}

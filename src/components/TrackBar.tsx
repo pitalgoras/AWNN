@@ -1,8 +1,8 @@
 import React, { useRef, useState, useMemo, useEffect } from 'react';
 import { useStore } from '../store/useStore';
 import { cn, getContrastColor, blendColors, getTrackShortLabel, getTrackTagLabel, getTagColor } from '../lib/utils';
-import { buildTagColorMap } from '../lib/lyricsCore';
-import { paintAtCursor } from '../lib/lyricsDOM';
+import { buildTagColorMap, brushVoice, dropRedundantVoicings, expandRangeToWords, removeTagsInRange, ERASER } from '../lib/lyricsCore';
+import { getEditorRef, serializeEditor, captureEditorSelection, requestVoiceFlash } from '../lib/lyricsDOM';
 import { Mic, Activity, RotateCcw } from 'lucide-react';
 import { useToolbarContext } from '../hooks/useToolbarContext';
 import { useAdaptiveLabels } from '../hooks/useAdaptiveLabels';
@@ -12,9 +12,7 @@ export const TrackBar = ({ mode = 'mixer' as const, handlers }: { mode?: 'mixer'
   const tracks = useStore(s => s.tracks);
   const selectedTrackId = useStore(s => s.selectedTrackId);
   const activeTagId = useStore(s => s.activeTagId);
-  const setActiveTagId = useStore(s => s.setActiveTagId);
-  const isSpreeMode = useStore(s => s.isSpreeMode);
-  const setSpreeMode = useStore(s => s.setSpreeMode);
+  const pendingVoice = useStore(s => s.pendingVoice);
   const isRecording = useStore(s => s.isRecording);
   
   const envelopeLocked = useStore(s => s.envelopeLocked);
@@ -53,7 +51,6 @@ export const TrackBar = ({ mode = 'mixer' as const, handlers }: { mode?: 'mixer'
   } = handlers;
 
   const recordLongPressTimer = useRef<ReturnType<typeof setTimeout> | null>(null);
-  const spreeLongPressTimer = useRef<ReturnType<typeof setTimeout> | null>(null);
   
   const isCompact = toolbarProposal === 3;
   const showLabels = toolbarVisibleLabels && !isCompact;
@@ -129,53 +126,71 @@ export const TrackBar = ({ mode = 'mixer' as const, handlers }: { mode?: 'mixer'
     return () => ro.disconnect();
   }, [tracks, btnSize]);
 
-  const handleTagPointerDown = (tag: { id: string; color: string }) => {
-    spreeLongPressTimer.current = setTimeout(() => {
-      spreeLongPressTimer.current = null;
-      const store = useStore.getState();
-      store.setSpreeMode(!store.isSpreeMode);
-      if (!store.isSpreeMode) store.setActiveTagId(tag.id);
-    }, 500);
-  };
+  // Voice palette (lyrics mode). One use per press:
+  // - text selected in the editor → the voice is applied to it right away;
+  // - otherwise the voice waits (pulses) until the next tap on the text, or the
+  //   next typed text, places it. Pressing the waiting voice again cancels it.
+  // (Past: a press painted the word at the cursor, even after focus had left
+  // the editor, and a 500 ms long-press toggled Spree mode.)
+  const voicePressRef = useRef<{ tagId: string; sel: { start: number; end: number } | null } | null>(null);
 
-  const handleTagClick = (tag: { id: string }) => {
+  const chooseVoice = (tagId: string, sel: { start: number; end: number } | null) => {
     const state = useStore.getState();
-    state.setActiveTagId(tag.id);
-    const newRaw = paintAtCursor(tag.id, tagColorMap);
-    if (newRaw !== null) {
-      state.setLyricsText(newRaw);
+    const editor = getEditorRef();
+    if (sel && editor) {
+      const raw = serializeEditor(editor);
+      const r = expandRangeToWords(raw, sel.start, sel.end);
+      state.setActiveTagId(tagId);
+      state.setPendingVoice(null);
+      const newRaw = tagId === ERASER
+        ? dropRedundantVoicings(removeTagsInRange(raw, r.start, r.end, tagColorMap), tagColorMap)
+        : brushVoice(raw, r.start, r.end, tagId, tagColorMap);
+      if (newRaw !== raw) {
+        requestVoiceFlash();
+        state.setLyricsText(newRaw);
+      }
+      return;
     }
-    if (!FIXED_TAG_IDS.has(tag.id)) {
-      markCustomTagUsed(tag.id);
+    if (state.pendingVoice === tagId) {
+      state.setPendingVoice(null);
+      return;
+    }
+    if (tagId !== ERASER) state.setActiveTagId(tagId);
+    state.setPendingVoice(tagId);
+  };
+
+  const handleVoicePointerDown = (e: React.PointerEvent, tagId: string) => {
+    e.stopPropagation();
+    // Keep the editor's focus, cursor and selection: the press must not clear
+    // the selection it may apply to, nor hide the keyboard while typing.
+    e.preventDefault();
+    voicePressRef.current = { tagId, sel: captureEditorSelection() };
+  };
+
+  const handleVoicePointerUp = (e: React.PointerEvent, tagId: string) => {
+    // The press belongs to the voice button, not the track row behind it
+    // (a row tap selects the track).
+    e.stopPropagation();
+    const press = voicePressRef.current;
+    voicePressRef.current = null;
+    if (!press || press.tagId !== tagId) return;
+    chooseVoice(tagId, press.sel);
+    if (tagId !== ERASER && !FIXED_TAG_IDS.has(tagId)) {
+      markCustomTagUsed(tagId);
     }
   };
 
-  const handleTagPointerUp = (tag: { id: string; color: string }) => {
-    if (spreeLongPressTimer.current) {
-      clearTimeout(spreeLongPressTimer.current);
-      spreeLongPressTimer.current = null;
-      handleTagClick(tag);
-    }
-  };
-
-  const handleTagPointerLeave = () => {
-    if (spreeLongPressTimer.current) {
-      clearTimeout(spreeLongPressTimer.current);
-      spreeLongPressTimer.current = null;
-    }
+  const handleVoicePointerLeave = () => {
+    voicePressRef.current = null;
   };
 
   const isTagActive = (tagId: string) => activeTagId === tagId;
+  const tagStateClass = (tagId: string) => cn(
+    isTagActive(tagId) ? "ring-2 ring-white scale-105" : "hover:scale-105",
+    pendingVoice === tagId && "animate-pulse",
+  );
 
-  const handleTrackTagClick = (track: any) => {
-    const tagId = `[${getTrackTagLabel(track)}]`;
-    const state = useStore.getState();
-    state.setActiveTagId(tagId);
-    const newRaw = paintAtCursor(tagId, tagColorMap);
-    if (newRaw !== null) {
-      state.setLyricsText(newRaw);
-    }
-  };
+
 
   return (
     <>
@@ -211,12 +226,13 @@ export const TrackBar = ({ mode = 'mixer' as const, handlers }: { mode?: 'mixer'
                   M
                 </button>
                 <button
-                  onClick={() => handleTrackTagClick(track)}
+                  onPointerDown={(e) => handleVoicePointerDown(e, `[${getTrackTagLabel(track)}]`)}
+                  onPointerUp={(e) => handleVoicePointerUp(e, `[${getTrackTagLabel(track)}]`)}
+                  onPointerLeave={handleVoicePointerLeave}
                   className={cn(
                     "rounded font-bold transition-all select-none",
                     getToolbarBtnClass(true),
-                    isTagActive(`[${getTrackTagLabel(track)}]`) ? "ring-2 ring-white scale-105" : "hover:scale-105",
-                    isSpreeMode && activeTagId === `[${getTrackTagLabel(track)}]` && "animate-pulse"
+                    tagStateClass(`[${getTrackTagLabel(track)}]`)
                   )}
                   style={{ backgroundColor: track.color, color: getContrastColor(track.color) }}
                 >
@@ -228,14 +244,13 @@ export const TrackBar = ({ mode = 'mixer' as const, handlers }: { mode?: 'mixer'
             <div className="grid grid-cols-3 gap-1 shrink-0 items-start">
               {displayTags.slice(0, 8).map(tag => (
                 <button key={tag.id}
-                  onPointerDown={() => handleTagPointerDown(tag)}
-                  onPointerUp={() => handleTagPointerUp(tag)}
-                  onPointerLeave={handleTagPointerLeave}
+                  onPointerDown={(e) => handleVoicePointerDown(e, tag.id)}
+                  onPointerUp={(e) => handleVoicePointerUp(e, tag.id)}
+                  onPointerLeave={handleVoicePointerLeave}
                   className={cn(
                     "rounded font-bold transition-all select-none",
                     getToolbarBtnClass(true),
-                    isTagActive(tag.id) ? "ring-2 ring-white scale-105" : "hover:scale-105",
-                    isSpreeMode && activeTagId === tag.id && "animate-pulse"
+                    tagStateClass(tag.id)
                   )}
                   style={{ backgroundColor: tag.color, color: getContrastColor(tag.color) }}
                 >
@@ -258,14 +273,13 @@ export const TrackBar = ({ mode = 'mixer' as const, handlers }: { mode?: 'mixer'
               <div className="grid grid-cols-2 gap-1.5 items-start">
                 {fixedComboTags.map(tag => (
                   <button key={tag.id}
-                    onPointerDown={() => handleTagPointerDown(tag)}
-                    onPointerUp={() => handleTagPointerUp(tag)}
-                    onPointerLeave={handleTagPointerLeave}
+                    onPointerDown={(e) => handleVoicePointerDown(e, tag.id)}
+                    onPointerUp={(e) => handleVoicePointerUp(e, tag.id)}
+                    onPointerLeave={handleVoicePointerLeave}
                     className={cn(
                       "rounded font-bold transition-all select-none",
                       getToolbarBtnClass(true),
-                      isTagActive(tag.id) ? "ring-2 ring-white scale-105" : "hover:scale-105",
-                      isSpreeMode && activeTagId === tag.id && "animate-pulse"
+                      tagStateClass(tag.id)
                     )}
                     style={{ backgroundColor: tag.color, color: getContrastColor(tag.color) }}
                   >
@@ -274,14 +288,13 @@ export const TrackBar = ({ mode = 'mixer' as const, handlers }: { mode?: 'mixer'
                 ))}
                 {customTags.map(tag => (
                   <button key={tag.id}
-                    onPointerDown={() => handleTagPointerDown(tag)}
-                    onPointerUp={() => handleTagPointerUp(tag)}
-                    onPointerLeave={handleTagPointerLeave}
+                    onPointerDown={(e) => handleVoicePointerDown(e, tag.id)}
+                    onPointerUp={(e) => handleVoicePointerUp(e, tag.id)}
+                    onPointerLeave={handleVoicePointerLeave}
                     className={cn(
                       "rounded font-bold transition-all select-none",
                       getToolbarBtnClass(true),
-                      isTagActive(tag.id) ? "ring-2 ring-white scale-105" : "hover:scale-105",
-                      isSpreeMode && activeTagId === tag.id && "animate-pulse"
+                      tagStateClass(tag.id)
                     )}
                     style={{ backgroundColor: tag.color, color: getContrastColor(tag.color) }}
                   >
@@ -342,13 +355,14 @@ export const TrackBar = ({ mode = 'mixer' as const, handlers }: { mode?: 'mixer'
                           useSingleRow ? "flex-1" : "w-full"
                         )}>
                           <button
-                            onClick={() => mode === 'lyrics' ? handleTrackTagClick(track) : useStore.getState().setSelectedTrackId(track.id)}
-                            onPointerDown={(e) => mode === 'lyrics' && e.stopPropagation()}
+                            onClick={() => { if (mode !== 'lyrics') useStore.getState().setSelectedTrackId(track.id); }}
+                            onPointerDown={(e) => { if (mode === 'lyrics') handleVoicePointerDown(e, `[${getTrackTagLabel(track)}]`); }}
+                            onPointerUp={(e) => { if (mode === 'lyrics') handleVoicePointerUp(e, `[${getTrackTagLabel(track)}]`); }}
+                            onPointerLeave={handleVoicePointerLeave}
                             className={cn(
                               "rounded flex items-center justify-center font-bold transition-all",
                               mode === 'lyrics' ? getToolbarBtnClass(true) : "w-full h-full text-[10px]",
-                              mode === 'lyrics' && (isTagActive(`[${getTrackTagLabel(track)}]`) ? "ring-2 ring-white scale-105" : "hover:scale-105"),
-                    isSpreeMode && activeTagId === `[${getTrackTagLabel(track)}]` && "animate-pulse"
+                              mode === 'lyrics' && (tagStateClass(`[${getTrackTagLabel(track)}]`))
                             )}
                             style={{ 
                               backgroundColor: trackColor,
@@ -515,14 +529,13 @@ export const TrackBar = ({ mode = 'mixer' as const, handlers }: { mode?: 'mixer'
                 <div className="grid grid-cols-3 gap-1 items-start">
                   {displayTags.slice(0, 8).map(tag => (
                     <button key={tag.id}
-                      onPointerDown={() => handleTagPointerDown(tag)}
-                      onPointerUp={() => handleTagPointerUp(tag)}
-                      onPointerLeave={handleTagPointerLeave}
+                      onPointerDown={(e) => handleVoicePointerDown(e, tag.id)}
+                      onPointerUp={(e) => handleVoicePointerUp(e, tag.id)}
+                      onPointerLeave={handleVoicePointerLeave}
                       className={cn(
                         "rounded font-bold transition-all select-none",
                         getToolbarBtnClass(true),
-                        isTagActive(tag.id) ? "ring-2 ring-white scale-105" : "hover:scale-105",
-                        isSpreeMode && activeTagId === tag.id && "animate-pulse"
+                        tagStateClass(tag.id)
                       )}
                       style={{ backgroundColor: tag.color, color: getContrastColor(tag.color) }}
                     >

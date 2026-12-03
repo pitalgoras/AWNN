@@ -1,10 +1,11 @@
 import React, { useState, useMemo, useRef, useEffect, useCallback } from 'react';
 import { useStore } from '../store/useStore';
-import { cn } from '../lib/utils';
-import { buildTagColorMap, parseLyrics, applyTagToWord, applyTagToSelection, cleanupLyrics, postProcessSpaceColors, expandCaretToWord } from '../lib/lyricsCore';
-import { renderRawToDOM, serializeEditor, getSelectedCharRange, setEditorRef, isPaintPending, clearPaintPending, isSectionTagNode, findNextWord, getCharOffset, rangeAtCharOffset, setCaretAtCharOffset, setLastCaretPos, getLastCaretPos } from '../lib/lyricsDOM';
+import { cn, getTagLongLabel } from '../lib/utils';
+import { buildTagColorMap, parseLyrics, cleanupLyrics, postProcessSpaceColors, fillVoiceFrom, eraseVoiceChange, findNextWord, insertVoiceAt, expandRangeToWords, removeTagsInRange, dropRedundantVoicings, ERASER } from '../lib/lyricsCore';
+import { renderRawToDOM, serializeEditor, getSelectedCharRange, setEditorRef, getCharOffset, rangeAtCharOffset, setCaretAtCharOffset, setLastCaretPos, getLastCaretPos, hitTestVoiceTap, setPendingCaret, takePendingCaret, requestVoiceFlash, takeVoiceFlashRequest, captureEditorSelection } from '../lib/lyricsDOM';
 import type { TagPreviewMode } from '../lib/lyricsCore';
-import { Anchor, Wand2, Eye, EyeOff, List } from 'lucide-react';
+import { normalizeLyricsText } from '../lib/lyricsFormat';
+import { Anchor, Wand2, Eye, EyeOff, List, ClipboardPaste, Keyboard, FileUp, Headphones, Eraser, Undo2, Redo2, X } from 'lucide-react';
 import { VerticalHeatmap } from './VerticalHeatmap';
 import { useToolbarContext } from '../hooks/useToolbarContext';
 import { useAdaptiveLabels } from '../hooks/useAdaptiveLabels';
@@ -12,6 +13,8 @@ import { useAdaptiveLabels } from '../hooks/useAdaptiveLabels';
 interface Props {
   startRecording: (trackId: string) => void;
   stopRecording: () => void;
+  /** Toggles transport playback (from useAudioEngine). Used by "Type while listening". */
+  playPause?: () => void;
 }
 
 const TAG_PREVIEW_OPTIONS: { value: TagPreviewMode; label: string }[] = [
@@ -20,13 +23,12 @@ const TAG_PREVIEW_OPTIONS: { value: TagPreviewMode; label: string }[] = [
   { value: 'full', label: 'Full' },
 ];
 
-export const LyricsBuilder: React.FC<Props> = ({ startRecording, stopRecording }) => {
+export const LyricsBuilder: React.FC<Props> = ({ startRecording, stopRecording, playPause }) => {
   const {
     lyricsText,
     setLyricsText,
     lyricsViewMode,
     setLyricsViewMode,
-    activeTagId,
     setActiveTagId,
     currentTime,
     duration,
@@ -38,8 +40,13 @@ export const LyricsBuilder: React.FC<Props> = ({ startRecording, stopRecording }
     customTags,
     tagPreviewMode,
     setTagPreviewMode,
-    isSpreeMode,
-    setSpreeMode,
+    isPlaying,
+    pendingVoice,
+    setPendingVoice,
+    undoLyrics,
+    redoLyrics,
+    lyricsUndo,
+    lyricsRedo,
   } = useStore();
 
   const toolbarContext = useToolbarContext('vertical');
@@ -64,6 +71,11 @@ export const LyricsBuilder: React.FC<Props> = ({ startRecording, stopRecording }
   const btnIconSize = screenSize === 'small' ? 12 : screenSize === 'medium' ? 14 : 16;
 
   const [showRaw, setShowRaw] = useState(false);
+  // Start panel (empty lyrics): big buttons for the entry workflows. Dismissed
+  // once the user starts typing; comes back if the editor is left empty.
+  const [startPanelDismissed, setStartPanelDismissed] = useState(false);
+  const [pasteFallbackHint, setPasteFallbackHint] = useState(false);
+  const fileInputRef = useRef<HTMLInputElement>(null);
 
   const containerRef = useRef<HTMLDivElement>(null);
   const editorRef = useRef<HTMLDivElement>(null);
@@ -185,11 +197,30 @@ export const LyricsBuilder: React.FC<Props> = ({ startRecording, stopRecording }
     if (!el) { updateCaretOverlay(); return; }
     setEditorRef(el);
     const oldRaw = serializeEditor(el);
+    const oldColors = Array.from(el.querySelectorAll('[data-word]'), n => n.getAttribute('data-color'));
     renderRawToDOM(el, parsedLines, tagPreviewMode);
 
-    // Keep the caret where it was relative to the text: if text was inserted
-    // or removed at/before the caret (painting, section tags), shift it.
-    const pos = getLastCaretPos();
+    // After a voicing change, flash the words whose voice changed so the user
+    // sees how far it reached. Voicing never changes the words themselves, so
+    // old and new word lists line up one to one.
+    if (takeVoiceFlashRequest()) {
+      const spans = el.querySelectorAll('[data-word]');
+      if (spans.length === oldColors.length) {
+        spans.forEach((n, i) => { if (n.getAttribute('data-color') !== oldColors[i]) n.classList.add('lyrics-flash'); });
+      }
+    }
+
+    // An explicit caret target (paste, voice inserted while typing) wins.
+    const forced = takePendingCaret();
+    if (forced !== null) {
+      const p = Math.max(0, Math.min(forced, lyricsText.length));
+      setLastCaretPos(p);
+      if (document.activeElement === el) setCaretAtCharOffset(el, p);
+    }
+
+    // Otherwise keep the caret where it was relative to the text: if text was
+    // inserted or removed at/before the caret (painting, section tags), shift it.
+    const pos = forced === null ? getLastCaretPos() : null;
     if (pos !== null) {
       // Diff old vs new text as [common prefix][changed][common suffix].
       // Caret before the change: unchanged. Caret after it: shifted by the
@@ -268,74 +299,256 @@ export const LyricsBuilder: React.FC<Props> = ({ startRecording, stopRecording }
     setLyricsText(cleanupLyrics(newText, tagMap));
   };
 
-  const handleEditorPointerUp = useCallback((e: React.PointerEvent) => {
-    clearPaintPending();
-    const store = useStore.getState();
-    if (!editorRef.current) return;
+  // ── Waiting voice (one-mode voicing) ─────────────────────────────────────
+  // A voice pressed in the palette waits in `pendingVoice`. The next tap on the
+  // text places it (fill from that word to the next voice change; the eraser
+  // removes the voice change there); typing or pasting inserts it where the new
+  // text starts. One use, then it is cleared.
+  const editorFocusedRef = useRef(false);
+  const voiceTapRef = useRef<{ id: number; x: number; y: number; wasFocused: boolean } | null>(null);
+  const pendingInsertRef = useRef<{ pos: number; voice: string } | null>(null);
 
-    const range = getSelectedCharRange(editorRef.current);
+  const placePendingVoice = (x: number, y: number, wasFocused: boolean) => {
+    const el = editorRef.current;
+    const state = useStore.getState();
+    const voice = state.pendingVoice;
+    if (!el || !voice) return;
+    const hit = hitTestVoiceTap(el, x, y);
+    if (!hit) return; // tapped empty space: keep waiting
+    const raw = serializeEditor(el);
+    let newRaw: string;
+    if (voice === ERASER) {
+      if (hit.kind === 'section') return;
+      newRaw = eraseVoiceChange(raw, hit.start, tagColorMap);
+    } else {
+      const target = hit.kind === 'word' ? hit : findNextWord(raw, hit.end);
+      if (!target) return;
+      newRaw = fillVoiceFrom(raw, target.start, target.end, voice, tagColorMap);
+    }
+    state.setPendingVoice(null);
+    // A tap that only placed a voice must not leave the keyboard open.
+    if (!wasFocused && document.activeElement === el) el.blur();
+    if (newRaw !== raw) {
+      requestVoiceFlash();
+      setLyricsText(newRaw);
+    }
+  };
 
-    if (!store.activeTagId || !store.isSpreeMode || !range) return;
+  // While a voice waits and the editor is not being typed in, a tap must not
+  // raise the on-screen keyboard.
+  useEffect(() => {
+    const el = editorRef.current;
+    if (!el) return;
+    if (pendingVoice && document.activeElement !== el) el.setAttribute('inputmode', 'none');
+    else el.removeAttribute('inputmode');
+  }, [pendingVoice, showRaw]);
 
-    const currentRaw = serializeEditor(editorRef.current);
+  const handleEditorPointerDown = (e: React.PointerEvent) => {
+    if (!useStore.getState().pendingVoice || !e.isPrimary) return;
+    // Placing a voice: don't move the cursor, select text or focus the editor.
+    e.preventDefault();
+    voiceTapRef.current = { id: e.pointerId, x: e.clientX, y: e.clientY, wasFocused: editorFocusedRef.current };
+  };
 
-    if (isSectionTagNode(editorRef.current)) {
-      const closeBracket = currentRaw.indexOf(']', range.end);
-      if (closeBracket === -1) return;
-      const nextWord = findNextWord(currentRaw, closeBracket + 1);
-      if (!nextWord) return;
-      const newRaw = applyTagToWord(currentRaw, nextWord.start, nextWord.end, store.activeTagId, tagColorMap);
-      const cleaned = cleanupLyrics(newRaw, tagColorMap);
-      setLyricsText(cleaned);
+  const handleEditorPointerUp = (e: React.PointerEvent) => {
+    const t = voiceTapRef.current;
+    voiceTapRef.current = null;
+    if (!t || t.id !== e.pointerId) return;
+    if (Math.hypot(e.clientX - t.x, e.clientY - t.y) > 10) return; // a scroll, not a tap
+    placePendingVoice(e.clientX, e.clientY, t.wasFocused);
+  };
+
+  // Typing: remember where the new text starts, then insert the waiting voice
+  // there once the input (or IME composition) is done. Typed tags take effect
+  // as soon as their closing "]" is typed. Native listeners: React's
+  // onBeforeInput does not expose inputType.
+  useEffect(() => {
+    const el = editorRef.current;
+    if (!el) return;
+    const caretOffset = () => {
+      const sel = window.getSelection();
+      if (!sel || sel.rangeCount === 0 || !sel.focusNode || !el.contains(sel.focusNode)) return null;
+      return getCharOffset(el, sel.focusNode, sel.focusOffset);
+    };
+    const onBeforeInput = (e: Event) => {
+      const ie = e as InputEvent;
+      const voice = useStore.getState().pendingVoice;
+      if (!voice || voice === ERASER || !ie.inputType.startsWith('insert') || pendingInsertRef.current) return;
+      const sel = window.getSelection();
+      if (!sel || sel.rangeCount === 0) return;
+      const r = sel.getRangeAt(0);
+      pendingInsertRef.current = { pos: getCharOffset(el, r.startContainer, r.startOffset), voice };
+    };
+    const afterTyping = (data: string) => {
+      const state = useStore.getState();
+      const map = buildTagColorMap(state.customTags);
+      const ins = pendingInsertRef.current;
+      if (ins) {
+        pendingInsertRef.current = null;
+        state.setPendingVoice(null);
+        const raw = serializeEditor(el);
+        const caret = caretOffset() ?? raw.length;
+        const { text, inserted } = insertVoiceAt(raw, ins.pos, ins.voice, map);
+        if (inserted > 0) {
+          setPendingCaret(caret + inserted);
+          state.setLyricsText(text);
+        }
+        return;
+      }
+      if (data.includes(']')) {
+        const raw = serializeEditor(el);
+        if (raw !== state.lyricsText) state.setLyricsText(raw);
+      }
+    };
+    const onInput = (e: Event) => {
+      const ie = e as InputEvent;
+      if (ie.isComposing) return;
+      afterTyping(ie.data ?? '');
+    };
+    const onCompositionEnd = (e: CompositionEvent) => afterTyping(e.data ?? '');
+    el.addEventListener('beforeinput', onBeforeInput);
+    el.addEventListener('input', onInput);
+    el.addEventListener('compositionend', onCompositionEnd);
+    return () => {
+      el.removeEventListener('beforeinput', onBeforeInput);
+      el.removeEventListener('input', onInput);
+      el.removeEventListener('compositionend', onCompositionEnd);
+    };
+  }, [showRaw]);
+
+  // Paste inside the editor arrives as plain text (formatting from the source
+  // document is dropped), with the waiting voice in front of it if any.
+  const handlePaste = (e: React.ClipboardEvent) => {
+    const el = editorRef.current;
+    if (!el) return;
+    e.preventDefault();
+    const text = normalizeLyricsText(e.clipboardData.getData('text/plain'));
+    if (!text) return;
+    const state = useStore.getState();
+    const raw = serializeEditor(el);
+    const range = getSelectedCharRange(el, false) ?? { start: raw.length, end: raw.length };
+    let newRaw = raw.slice(0, range.start) + text + raw.slice(range.end);
+    let caret = range.start + text.length;
+    if (state.pendingVoice && state.pendingVoice !== ERASER) {
+      const r = insertVoiceAt(newRaw, range.start, state.pendingVoice, tagColorMap);
+      newRaw = r.text;
+      caret += r.inserted;
+      state.setPendingVoice(null);
+    }
+    if (newRaw === state.lyricsText) return;
+    setPendingCaret(caret);
+    setLyricsText(newRaw);
+  };
+
+  // ── Undo / redo ──────────────────────────────────────────────────────────
+  // Uncommitted typing is saved first, so undo always steps back from what
+  // is on screen.
+  const flushEditor = () => {
+    const el = editorRef.current;
+    if (!el) return;
+    const raw = serializeEditor(el);
+    if (raw !== useStore.getState().lyricsText) setLyricsText(raw);
+  };
+  const handleUndo = () => { flushEditor(); undoLyrics(); };
+  const handleRedo = () => { flushEditor(); redoLyrics(); };
+
+  // Eraser: with text selected, removes the voice changes inside it; otherwise
+  // it waits like a voice for a tap on a voice change.
+  const eraserSelRef = useRef<{ start: number; end: number } | null>(null);
+  const handleEraser = () => {
+    const sel = eraserSelRef.current;
+    eraserSelRef.current = null;
+    const el = editorRef.current;
+    if (sel && el) {
+      const raw = serializeEditor(el);
+      const r = expandRangeToWords(raw, sel.start, sel.end);
+      const newRaw = dropRedundantVoicings(removeTagsInRange(raw, r.start, r.end, tagColorMap), tagColorMap);
+      setPendingVoice(null);
+      if (newRaw !== raw) { requestVoiceFlash(); setLyricsText(newRaw); }
       return;
     }
-
-    let newRaw: string;
-    if (range.start === range.end) {
-      newRaw = applyTagToWord(currentRaw, range.start, range.end, store.activeTagId, tagColorMap);
-    } else {
-      newRaw = applyTagToSelection(currentRaw, range.start, range.end, store.activeTagId, tagColorMap);
-    }
-
-    const cleaned = cleanupLyrics(newRaw, tagColorMap);
-    setLyricsText(cleaned);
-  }, [tagColorMap, setLyricsText]);
+    setPendingVoice(pendingVoice === ERASER ? null : ERASER);
+  };
 
   const handleBlur = useCallback(() => {
-    clearPaintPending();
     if (!editorRef.current) return;
     const newRaw = serializeEditor(editorRef.current);
     if (newRaw !== lyricsText) {
       setLyricsText(newRaw);
     }
+    if (!newRaw.trim()) {
+      setStartPanelDismissed(false);
+      setPasteFallbackHint(false);
+    }
   }, [lyricsText, setLyricsText]);
 
   const handleKeyDown = useCallback((e: React.KeyboardEvent) => {
-    if (e.key === 'Escape' && isSpreeMode) {
-      e.preventDefault();
-      setSpreeMode(false);
-    }
-  }, [isSpreeMode, setSpreeMode]);
-
-  const handleInput = useCallback(() => {
-    if (!editorRef.current) return;
     const state = useStore.getState();
-    if (isPaintPending() && state.activeTagId) {
-      clearPaintPending();
-      const currentRaw = serializeEditor(editorRef.current);
-      const range = getSelectedCharRange(editorRef.current, false);
-      if (range && range.start === range.end) {
-        const { start: wordStart, end: wordEnd } = expandCaretToWord(currentRaw, range.start);
-        if (wordStart < wordEnd) {
-          const tagColorMap = buildTagColorMap(state.customTags);
-          const newRaw = applyTagToWord(currentRaw, wordStart, wordEnd, state.activeTagId, tagColorMap);
-          if (newRaw !== currentRaw) {
-            state.setLyricsText(newRaw);
-          }
-        }
-      }
+    if (e.key === 'Escape' && state.pendingVoice) {
+      e.preventDefault();
+      state.setPendingVoice(null);
+      return;
     }
+    const mod = e.ctrlKey || e.metaKey;
+    const isUndo = mod && !e.shiftKey && e.key.toLowerCase() === 'z';
+    const isRedo = mod && ((e.shiftKey && e.key.toLowerCase() === 'z') || e.key.toLowerCase() === 'y');
+    if (!isUndo && !isRedo) return;
+    // While there is uncommitted typing, the browser's own undo handles it.
+    const el = editorRef.current;
+    if (el && serializeEditor(el) !== state.lyricsText) return;
+    e.preventDefault();
+    if (isUndo) state.undoLyrics(); else state.redoLyrics();
   }, []);
+
+  // ── Start panel actions ──────────────────────────────────────────────────
+  const hasRecordings = tracks.some(t => t.id !== 'metronome' && t.phrases.length > 0);
+  const showStartPanel = !lyricsText.trim() && !startPanelDismissed && !showRaw;
+
+  const focusEditorAtStart = () => {
+    const el = editorRef.current;
+    if (!el) return;
+    el.focus();
+    setCaretAtCharOffset(el, 0);
+  };
+
+  const startTyping = () => {
+    setStartPanelDismissed(true);
+    setPasteFallbackHint(false);
+    focusEditorAtStart();
+  };
+
+  const loadLyrics = (text: string) => {
+    const clean = normalizeLyricsText(text);
+    if (!clean.trim()) return false;
+    setLyricsText(clean);
+    return true;
+  };
+
+  const handlePasteLyrics = async () => {
+    try {
+      const text = await navigator.clipboard.readText();
+      if (loadLyrics(text)) return;
+    } catch {
+      // Clipboard read refused or unsupported: fall back to a normal paste.
+    }
+    setPasteFallbackHint(true);
+    setStartPanelDismissed(true);
+    focusEditorAtStart();
+  };
+
+  const handleImportFile = async (e: React.ChangeEvent<HTMLInputElement>) => {
+    const file = e.target.files?.[0];
+    e.target.value = '';
+    if (!file) return;
+    loadLyrics(await file.text());
+  };
+
+  const handleTypeWhileListening = () => {
+    if (!isPlaying) playPause?.();
+    startTyping();
+  };
+
+  const startButtonClass = 'flex items-center gap-3 min-h-[72px] px-4 py-3 rounded-xl bg-zinc-800 hover:bg-zinc-700 active:bg-zinc-600 border border-zinc-700 text-left transition-colors';
 
   const cycleTagPreview = () => {
     const modes: TagPreviewMode[] = ['chip', 'hidden', 'full'];
@@ -363,7 +576,7 @@ export const LyricsBuilder: React.FC<Props> = ({ startRecording, stopRecording }
               style={lyricsViewMode === 'scaled' && line.time !== null ? { top: `${line.time * PIXELS_PER_SECOND}px`, marginTop: '-0.75rem' } : {}}
               title="Anchor line to current playback time"
             >
-              <Anchor size={12} className={cn("transition-opacity", line.time !== null ? "opacity-100" : "opacity-0 group-hover:opacity-100 text-zinc-600")} />
+              <Anchor size={12} className={cn("transition-opacity", line.time !== null ? "opacity-100" : "opacity-20 group-hover:opacity-100 text-zinc-600")} />
             </button>
           ))}
           <div className="absolute bottom-2 left-0 right-0 flex justify-center">
@@ -392,11 +605,45 @@ export const LyricsBuilder: React.FC<Props> = ({ startRecording, stopRecording }
               </button>
             ))}
             <div className="flex-1" />
-            {isSpreeMode && (
-              <span className="text-[9px] font-bold text-yellow-400 bg-yellow-500/10 px-2 py-0.5 rounded animate-pulse">
-                Spree: {activeTagId}
+            {pendingVoice && (
+              <span className="flex items-center gap-1 text-[10px] font-bold text-yellow-300 bg-yellow-500/10 pl-2 pr-1 py-0.5 rounded">
+                {pendingVoice === ERASER ? 'Tap a voice change to remove it' : `Tap where ${getTagLongLabel(pendingVoice)} starts, or type`}
+                <button
+                  onPointerDown={(e) => e.preventDefault()}
+                  onClick={() => setPendingVoice(null)}
+                  className="p-0.5 rounded hover:bg-yellow-500/20"
+                  title="Cancel (Esc)"
+                >
+                  <X size={12} />
+                </button>
               </span>
             )}
+            <button
+              onPointerDown={(e) => { e.preventDefault(); eraserSelRef.current = captureEditorSelection(); }}
+              onClick={handleEraser}
+              className={cn("p-1 rounded transition-colors", pendingVoice === ERASER ? "bg-yellow-500/20 text-yellow-300 animate-pulse" : "bg-zinc-800 text-zinc-400 hover:bg-zinc-700")}
+              title="Eraser: tap a voice change to remove it, or select text first"
+            >
+              <Eraser size={btnIconSize} />
+            </button>
+            <button
+              onPointerDown={(e) => e.preventDefault()}
+              onClick={handleUndo}
+              disabled={lyricsUndo.length === 0}
+              className="p-1 rounded bg-zinc-800 text-zinc-400 hover:bg-zinc-700 disabled:opacity-30 transition-colors"
+              title="Undo (Ctrl+Z)"
+            >
+              <Undo2 size={btnIconSize} />
+            </button>
+            <button
+              onPointerDown={(e) => e.preventDefault()}
+              onClick={handleRedo}
+              disabled={lyricsRedo.length === 0}
+              className="p-1 rounded bg-zinc-800 text-zinc-400 hover:bg-zinc-700 disabled:opacity-30 transition-colors"
+              title="Redo (Ctrl+Shift+Z)"
+            >
+              <Redo2 size={btnIconSize} />
+            </button>
             <button
               onClick={cycleTagPreview}
               className={cn("p-1 rounded transition-colors", "bg-zinc-800 text-zinc-400 hover:bg-zinc-700")}
@@ -420,8 +667,51 @@ export const LyricsBuilder: React.FC<Props> = ({ startRecording, stopRecording }
             </button>
           </div>
 
-          {!lyricsText.trim() && (
-            <div className="text-zinc-600 text-center mt-20">Click a voice tag in the palette, then click a word to paint it.</div>
+          {showStartPanel && (
+            <div className="max-w-xl mx-auto mt-8 px-4">
+              <div className="text-zinc-400 text-sm text-center mb-4">How do you want to add the lyrics?</div>
+              <div className="grid grid-cols-1 sm:grid-cols-2 gap-3">
+                <button onClick={handlePasteLyrics} className={startButtonClass}>
+                  <ClipboardPaste size={28} className="shrink-0 text-zinc-300" />
+                  <span>
+                    <span className="block text-sm font-semibold text-zinc-100">Paste lyrics</span>
+                    <span className="block text-[11px] text-zinc-400">From a document, website or message</span>
+                  </span>
+                </button>
+                <button onClick={startTyping} className={startButtonClass}>
+                  <Keyboard size={28} className="shrink-0 text-zinc-300" />
+                  <span>
+                    <span className="block text-sm font-semibold text-zinc-100">Type lyrics</span>
+                    <span className="block text-[11px] text-zinc-400">Start with an empty page</span>
+                  </span>
+                </button>
+                <button onClick={() => fileInputRef.current?.click()} className={startButtonClass}>
+                  <FileUp size={28} className="shrink-0 text-zinc-300" />
+                  <span>
+                    <span className="block text-sm font-semibold text-zinc-100">Import text file</span>
+                    <span className="block text-[11px] text-zinc-400">A .txt file on this device</span>
+                  </span>
+                </button>
+                {hasRecordings && playPause && (
+                  <button onClick={handleTypeWhileListening} className={startButtonClass}>
+                    <Headphones size={28} className="shrink-0 text-zinc-300" />
+                    <span>
+                      <span className="block text-sm font-semibold text-zinc-100">Type while listening</span>
+                      <span className="block text-[11px] text-zinc-400">Plays the recording while you type</span>
+                    </span>
+                  </button>
+                )}
+              </div>
+              <div className="text-zinc-500 text-[11px] text-center mt-4 leading-relaxed">
+                Voices: type tags like [S] or [Alto] as you write, or tap a voice in the palette and then a word.
+              </div>
+              <input ref={fileInputRef} type="file" accept=".txt,text/plain" className="hidden" onChange={handleImportFile} />
+            </div>
+          )}
+          {pasteFallbackHint && !lyricsText.trim() && (
+            <div className="text-zinc-400 text-[11px] text-center mt-4 px-4">
+              Paste here with Ctrl+V (⌘V), or long-press the page and choose Paste.
+            </div>
           )}
 
           {showRaw ? (
@@ -438,11 +728,13 @@ export const LyricsBuilder: React.FC<Props> = ({ startRecording, stopRecording }
               lyricsViewMode === 'scaled' ? "h-full" : ""
             )}
             style={{ caretColor: 'transparent', ...(lyricsViewMode === 'scaled' ? { minHeight: `${duration * PIXELS_PER_SECOND}px` } : {}) }}
+            onPointerDown={handleEditorPointerDown}
             onPointerUp={handleEditorPointerUp}
-            onFocus={updateCaretOverlay}
-            onBlur={() => { handleBlur(); updateCaretOverlay(); }}
+            onPointerCancel={() => { voiceTapRef.current = null; }}
+            onPaste={handlePaste}
+            onFocus={() => { editorFocusedRef.current = true; setStartPanelDismissed(true); updateCaretOverlay(); }}
+            onBlur={() => { editorFocusedRef.current = false; handleBlur(); updateCaretOverlay(); }}
             onKeyDown={handleKeyDown}
-            onInput={handleInput}
           />
           )}
           <div ref={caretOverlayRef} aria-hidden className="lyrics-caret" style={{ display: 'none' }} />

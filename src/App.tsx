@@ -202,15 +202,20 @@ export default function App() {
     return () => window.removeEventListener('beforeunload', handler);
   }, []);
 
+  // Force-reset persisted layout state that might cause issues — once, at
+  // startup. (Past: this ran inside the responsive-layout effect below, so any
+  // track selection or track-count change while in lyrics mode switched the
+  // app back to the mixer.)
+  useEffect(() => {
+    useStore.setState({
+      toolbarProposal: 1,
+      appMode: 'mixer',
+      sidebarWidth: Math.floor(window.innerWidth * 0.25)
+    });
+  }, []);
+
   // Handle Responsive Layout — recalculates on resize, track count, or selection change
   useEffect(() => {
-    // Force-reset persisted layout state that might cause issues
-    useStore.setState({ 
-      toolbarProposal: 1, 
-      appMode: 'mixer',
-      sidebarWidth: Math.floor(window.innerWidth * 0.25) 
-    });
-    
     const handleResize = () => {
       const state = useStore.getState();
       const headerHeight = mainToolbarRef.current?.offsetHeight ?? (window.innerWidth < 640 && window.innerHeight > window.innerWidth ? 80 : window.innerWidth < 640 ? 48 : 64);
@@ -692,6 +697,8 @@ export default function App() {
         globalLatencyMs: data.globalLatencyMs || 0,
         lyricsText: data.lyricsText || '',
         lyricsSegments: data.lyricsSegments || [],
+        lyricsUndo: [],
+        lyricsRedo: [],
       });
       useStore.getState().setSongName(file.name.replace(/\.awnn$/i, ''));
       useStore.getState().markSongSaved();
@@ -1124,7 +1131,7 @@ export default function App() {
           {/* Lyrics — absolutely positioned over waveforms */}
           {appMode === 'lyrics' && (
             <div className="absolute inset-0 z-10 bg-zinc-950">
-              <LyricsBuilder startRecording={startRecording} stopRecording={stopRecording} />
+              <LyricsBuilder startRecording={startRecording} stopRecording={stopRecording} playPause={playPause} />
             </div>
           )}
         </div>

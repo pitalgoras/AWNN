@@ -1,5 +1,5 @@
 import { describe, it, expect } from 'vitest';
-import { expandCaretToWord, applyTagToSelection, buildTagColorMap, collapseEmptyVoicings, cleanupLyrics } from './lyricsCore';
+import { parseLyrics, expandCaretToWord, applyTagToSelection, buildTagColorMap, collapseEmptyVoicings, cleanupLyrics, fillVoiceFrom, brushVoice, eraseVoiceChange, dropRedundantVoicings, findNextWord, expandRangeToWords, voiceAt, insertVoiceAt } from './lyricsCore';
 
 const word = (raw: string, pos: number) => {
   const { start, end } = expandCaretToWord(raw, pos);
@@ -128,5 +128,142 @@ describe('painting next to section tags (regression: word jumped above the secti
 
   it('time tags are not treated as voicings either', () => {
     expect(paint('[T:1.00] Hello world', 'Hello', '[S]')).toBe('[T:1.00] [S] Hello world');
+  });
+});
+
+describe('paint mode (Edit text / Paint redesign)', () => {
+  const map = buildTagColorMap([]);
+  const w = (raw: string, word: string, nth = 0) => {
+    let i = -1;
+    for (let k = 0; k <= nth; k++) i = raw.indexOf(word, i + 1);
+    return [i, i + word.length] as const;
+  };
+  const fill = (raw: string, word: string, tag: string, nth = 0) => {
+    const [s, e] = w(raw, word, nth);
+    return collapseEmptyVoicings(fillVoiceFrom(raw, s, e, tag, map), map);
+  };
+
+  describe('tap fills forward until the next voice change', () => {
+    it('fills to the end when there is no later voice change', () => {
+      expect(fill('[S] one two three', 'two', '[A]')).toBe('[S] one [A] two three');
+    });
+
+    it('stops at the next voice change', () => {
+      expect(fill('[S] one two [T] three', 'two', '[A]')).toBe('[S] one [A] two [T] three');
+    });
+
+    it('sequential top-to-bottom flow: one tap per voice change', () => {
+      let raw = 'verse one\nverse two\nchorus';
+      raw = fill(raw, 'verse', '[S]');
+      raw = fill(raw, 'verse', '[A]', 1);
+      raw = fill(raw, 'chorus', '[ALL]');
+      expect(raw).toBe('[S] verse one\n[A] verse two\n[ALL] chorus');
+    });
+
+    it('tapping the first word of a zone replaces its voice change', () => {
+      expect(fill('[S] one\n[A] two three', 'two', '[T]')).toBe('[S] one\n[T] two three');
+    });
+
+    it('merges with a following zone of the same voice', () => {
+      expect(fill('[S] one [A] two [S] three', 'two', '[S]')).toBe('[S] one two three');
+    });
+
+    it('filling with the voice already active changes nothing', () => {
+      expect(fill('[S] one two', 'two', '[S]')).toBe('[S] one two');
+    });
+
+    it('keeps a section header above the filled word', () => {
+      expect(fill('[S] one\n[Chorus]\ntwo three', 'two', '[A]')).toBe('[S] one\n[Chorus]\n[A] two three');
+    });
+  });
+
+  describe('drag brushes only the stroked words', () => {
+    it('restores the previous voice after the stroke', () => {
+      const raw = '[S] one two three four';
+      const s = raw.indexOf('two'), e = raw.indexOf('three') + 5;
+      expect(collapseEmptyVoicings(brushVoice(raw, s, e, '[A]', map), map)).toBe('[S] one [A] two three [S] four');
+    });
+
+    it('a stroke covering the whole zone up to the next change needs no restore', () => {
+      const raw = '[S] one two [T] three';
+      const s = raw.indexOf('two'), e = s + 3;
+      expect(collapseEmptyVoicings(brushVoice(raw, s, e, '[A]', map), map)).toBe('[S] one [A] two [T] three');
+    });
+  });
+
+  describe('eraser removes a voice change', () => {
+    it('removes the change governing the tapped word; the previous voice continues', () => {
+      const raw = '[S] one [A] two three';
+      expect(eraseVoiceChange(raw, raw.indexOf('three'), map)).toBe('[S] one two three');
+    });
+
+    it('works when tapping the tag itself', () => {
+      const raw = '[S] one [A] two';
+      expect(eraseVoiceChange(raw, raw.indexOf('[A]'), map)).toBe('[S] one two');
+    });
+
+    it('merges zones that become the same voice', () => {
+      const raw = '[S] one [A] two [S] three';
+      expect(eraseVoiceChange(raw, raw.indexOf('two'), map)).toBe('[S] one two three');
+    });
+
+    it('does nothing before the first voice change', () => {
+      expect(eraseVoiceChange('one [S] two', 0, map)).toBe('one [S] two');
+    });
+  });
+
+  describe('dropRedundantVoicings', () => {
+    it('removes repeats across lines and treats long names as their short tag', () => {
+      expect(dropRedundantVoicings('[S] a\n[S] b [Soprano] c [A] d', map)).toBe('[S] a\nb c [A] d');
+    });
+  });
+});
+
+describe('one-mode voicing helpers', () => {
+  const map = buildTagColorMap([]);
+
+  it('findNextWord skips tags and crosses lines', () => {
+    const raw = '[Chorus]\n[S] Sing it';
+    const r = findNextWord(raw, 8)!;
+    expect(raw.slice(r.start, r.end)).toBe('Sing');
+  });
+
+  it('findNextWord does not swallow a tag glued to the word', () => {
+    const raw = 'two[S] three';
+    const r = findNextWord(raw, 0)!;
+    expect(raw.slice(r.start, r.end)).toBe('two');
+  });
+
+  it('expandRangeToWords widens a selection that cuts words', () => {
+    const raw = 'Hello World again';
+    const r = expandRangeToWords(raw, 2, 8);
+    expect(raw.slice(r.start, r.end)).toBe('Hello World');
+  });
+
+  it('expandRangeToWords keeps a selection already on word edges', () => {
+    const raw = 'Hello World again';
+    expect(expandRangeToWords(raw, 6, 11)).toEqual({ start: 6, end: 11 });
+  });
+
+  it('voiceAt reads the active voice, null before any voicing', () => {
+    expect(voiceAt('one [S] two', 2, map)).toBeNull();
+    expect(voiceAt('one [Soprano] two', 14, map)).toBe('[S]');
+  });
+
+  it('insertVoiceAt puts the tag in front of typed text, with spacing', () => {
+    expect(insertVoiceAt('Hello W', 5 + 1, '[A]', map)).toEqual({ text: 'Hello [A] W', inserted: 4 });
+    expect(insertVoiceAt('HelloW', 5, '[A]', map)).toEqual({ text: 'Hello [A] W', inserted: 5 });
+  });
+
+  it('insertVoiceAt does nothing when that voice is already active', () => {
+    expect(insertVoiceAt('[A] Hello W', 10, '[A]', map)).toEqual({ text: '[A] Hello W', inserted: 0 });
+  });
+});
+
+describe('non-breaking spaces (typed by contenteditable)', () => {
+  it('the parser keeps them as spaces instead of dropping them', () => {
+    const map = buildTagColorMap([]);
+    const [line] = parseLyrics('[S]\u00a0z', map);
+    expect(line.elements.map(e => e.type)).toEqual(['voice-tag', 'space', 'word']);
   });
 });

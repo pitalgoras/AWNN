@@ -63,6 +63,8 @@ interface ProjectData {
   globalLatencyMs: number;
 }
 
+const LYRICS_HISTORY_LIMIT = 100;
+
 export interface VoicingSegment {
   id: string;
   startChar: number;
@@ -90,7 +92,15 @@ interface AppState {
   lyricsViewMode: 'fixed' | 'scaled';
   activeTagId: string;
   tagPreviewMode: TagPreviewMode;
-  isSpreeMode: boolean;
+  /**
+   * A voice (or ERASER) chosen in the palette and waiting to be placed: the
+   * next tap on the text applies it there, or typing inserts it at the cursor.
+   * One use, then null. (Past: Spree mode, toggled by a long-press.)
+   */
+  pendingVoice: string | null;
+  /** Lyrics undo/redo stacks (session only, not persisted). */
+  lyricsUndo: string[];
+  lyricsRedo: string[];
   customTags: VoiceTag[];
   comboTagSeparator: '&' | '+';
   sectionTags: string[];
@@ -206,7 +216,9 @@ interface AppState {
   setLyricsViewMode: (mode: 'fixed' | 'scaled') => void;
   setActiveTagId: (tagId: string) => void;
   setTagPreviewMode: (mode: TagPreviewMode) => void;
-  setSpreeMode: (active: boolean) => void;
+  setPendingVoice: (voice: string | null) => void;
+  undoLyrics: () => void;
+  redoLyrics: () => void;
   addCustomTag: (tag: VoiceTag) => void;
   markCustomTagUsed: (id: string) => void;
   setComboTagSeparator: (separator: '&' | '+') => void;
@@ -269,7 +281,9 @@ const defaultSettings = {
   lyricsViewMode: 'fixed' as const,
   activeTagId: '[ALL]',
   tagPreviewMode: 'chip' as const,
-  isSpreeMode: false,
+  pendingVoice: null as string | null,
+  lyricsUndo: [] as string[],
+  lyricsRedo: [] as string[],
   customTags: [],
   comboTagSeparator: '+' as const,
   sectionTags: ['Intro', 'Verse', 'Chorus', 'Bridge', 'Outro'],
@@ -314,7 +328,9 @@ const userDefaultSettings = {
   lyricsViewMode: 'fixed' as const,
   activeTagId: '[ALL]',
   tagPreviewMode: 'chip' as const,
-  isSpreeMode: false,
+  pendingVoice: null as string | null,
+  lyricsUndo: [] as string[],
+  lyricsRedo: [] as string[],
   customTags: [],
   comboTagSeparator: '+' as const,
   sectionTags: ['Intro', 'Verse', 'Chorus', 'Bridge', 'Outro'],
@@ -350,12 +366,32 @@ export const useStore = create<AppState>()(
 
         setAppMode: (mode) => set({ appMode: mode }),
         // Enforce: a voicing never changes without at least one word (last voicing wins).
-        setLyricsText: (text) => set({ lyricsText: collapseEmptyVoicings(text, buildTagColorMap(get().customTags)) }),
+        // Every change is recorded for undo (one step per call; typing is one step per editing session).
+        setLyricsText: (text) => set((state) => {
+          const next = collapseEmptyVoicings(text, buildTagColorMap(state.customTags));
+          if (next === state.lyricsText) return;
+          state.lyricsUndo.push(state.lyricsText);
+          if (state.lyricsUndo.length > LYRICS_HISTORY_LIMIT) state.lyricsUndo.shift();
+          state.lyricsRedo = [];
+          state.lyricsText = next;
+        }),
+        undoLyrics: () => set((state) => {
+          const prev = state.lyricsUndo.pop();
+          if (prev === undefined) return;
+          state.lyricsRedo.push(state.lyricsText);
+          state.lyricsText = prev;
+        }),
+        redoLyrics: () => set((state) => {
+          const next = state.lyricsRedo.pop();
+          if (next === undefined) return;
+          state.lyricsUndo.push(state.lyricsText);
+          state.lyricsText = next;
+        }),
         setLyricsSegments: (segments) => set({ lyricsSegments: segments }),
         setLyricsViewMode: (mode) => set({ lyricsViewMode: mode }),
         setActiveTagId: (tagId) => set({ activeTagId: tagId }),
         setTagPreviewMode: (tagPreviewMode) => set({ tagPreviewMode }),
-        setSpreeMode: (active) => set({ isSpreeMode: active }),
+        setPendingVoice: (voice) => set({ pendingVoice: voice }),
         addCustomTag: (tag) => set((state) => {
           const voiceTracks = state.tracks.filter(t => t.id !== 'metronome' && !t.isInstrument);
           const maxCustom = 4 + Math.max(0, (voiceTracks.length - 4) * 2);
@@ -709,6 +745,9 @@ export const useStore = create<AppState>()(
             state.timeSignature = [4, 4];
             state.lyricsText = '';
             state.lyricsSegments = [];
+            state.lyricsUndo = [];
+            state.lyricsRedo = [];
+            state.pendingVoice = null;
             state.currentTime = 0;
             state.duration = 0;
             state.selectedTrackId = null;

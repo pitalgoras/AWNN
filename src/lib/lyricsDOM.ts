@@ -1,5 +1,5 @@
 import type { ParsedLine, TagPreviewMode } from './lyricsCore';
-import { applyTagToWord, applyTagToSelection, expandCaretToWord } from './lyricsCore';
+import { expandCaretToWord } from './lyricsCore';
 import { TAG_COLOR_MAP, getContrastColor, getTagLabel } from './utils';
 
 interface ZoneGroup { colorId: string; elements: ParsedLine['elements'] }
@@ -46,6 +46,9 @@ function renderElement(el: ParsedLine['elements'][0], tagPreviewMode: TagPreview
   if (el.type === 'voice-tag') {
     const span = document.createElement('span');
     span.setAttribute('data-raw', el.text);
+    span.setAttribute('data-voice-tag', '');
+    span.setAttribute('data-start', String(el.startChar));
+    span.setAttribute('data-end', String(el.endChar));
     span.contentEditable = 'false';
     const bg = el.colorId || TAG_COLOR_MAP[el.text] || 'transparent';
     if (tagPreviewMode === 'hidden') {
@@ -67,6 +70,8 @@ function renderElement(el: ParsedLine['elements'][0], tagPreviewMode: TagPreview
     span.contentEditable = 'false';
     span.textContent = tagPreviewMode === 'full' ? el.text : el.text.slice(1, -1);
     span.className = 'block section-tag text-[10px] font-bold text-zinc-500 italic tracking-[0.15em] mb-1 mt-2 select-none';
+    span.setAttribute('data-start', String(el.startChar));
+    span.setAttribute('data-end', String(el.endChar));
     return span;
   }
 
@@ -79,6 +84,12 @@ function renderElement(el: ParsedLine['elements'][0], tagPreviewMode: TagPreview
       span.style.color = getContrastColor(bg);
     }
     span.className = 'inline-block transition-colors text-sm md:text-base h-[1.5rem] leading-[1.5rem] align-top';
+    // Position in the raw text and voice, for Paint-mode hit-testing and the
+    // "what changed" flash. Not data-raw, so serialization is unaffected.
+    span.setAttribute('data-word', '');
+    span.setAttribute('data-start', String(el.startChar));
+    span.setAttribute('data-end', String(el.endChar));
+    span.setAttribute('data-color', bg);
     return span;
   }
 
@@ -96,6 +107,34 @@ function renderElement(el: ParsedLine['elements'][0], tagPreviewMode: TagPreview
   return document.createTextNode('');
 }
 
+/**
+ * Left-edge colour bar showing the voice(s) of a line's words, so voices are
+ * visible at a glance in every tag view (split top-to-bottom when a line
+ * changes voice). Lines without voiced words get a transparent bar to keep
+ * the text aligned.
+ */
+function applyVoiceBar(lineDiv: HTMLElement, line: ParsedLine): void {
+  const colors: string[] = [];
+  for (const el of line.elements) {
+    if (el.type !== 'word') continue;
+    const c = el.colorId && el.colorId !== 'transparent' ? el.colorId : 'transparent';
+    if (colors[colors.length - 1] !== c) colors.push(c);
+  }
+  lineDiv.style.paddingLeft = '6px';
+  if (colors.length === 0 || colors.every(c => c === 'transparent')) {
+    lineDiv.style.borderLeft = '3px solid transparent';
+    return;
+  }
+  if (colors.length === 1) {
+    lineDiv.style.borderLeft = `3px solid ${colors[0]}`;
+    return;
+  }
+  const step = 100 / colors.length;
+  const stops = colors.map((c, i) => `${c} ${i * step}% ${(i + 1) * step}%`).join(', ');
+  lineDiv.style.borderLeft = '3px solid';
+  lineDiv.style.borderImage = `linear-gradient(to bottom, ${stops}) 1`;
+}
+
 export function renderRawToDOM(container: HTMLElement, parsedLines: ParsedLine[], tagPreviewMode: TagPreviewMode): void {
   const frag = document.createDocumentFragment();
 
@@ -104,6 +143,8 @@ export function renderRawToDOM(container: HTMLElement, parsedLines: ParsedLine[]
       const emptyDiv = document.createElement('div');
       emptyDiv.setAttribute('data-line', String(line.id));
       emptyDiv.className = 'w-full leading-[1.5rem] min-h-[1.5rem]';
+      emptyDiv.style.paddingLeft = '6px';
+      emptyDiv.style.borderLeft = '3px solid transparent';
       frag.appendChild(emptyDiv);
       continue;
     }
@@ -111,6 +152,7 @@ export function renderRawToDOM(container: HTMLElement, parsedLines: ParsedLine[]
     const lineDiv = document.createElement('div');
     lineDiv.setAttribute('data-line', String(line.id));
     lineDiv.className = 'w-full leading-[1.5rem] min-h-[1.5rem]';
+    applyVoiceBar(lineDiv, line);
 
     const zones = buildVoiceZones(line.elements);
     let hasContent = false;
@@ -144,11 +186,17 @@ export function renderRawToDOM(container: HTMLElement, parsedLines: ParsedLine[]
   container.appendChild(frag);
 }
 
+// Browsers type spaces into contenteditable as non-breaking spaces (e.g. after
+// a chip or at the end of a line). The lyrics text always uses plain spaces;
+// same length, so char offsets are unaffected. (Past: the parser dropped
+// U+00A0, so the next re-render glued words together: "[S] z" → "[S]z".)
+const plainSpaces = (t: string) => t.replace(/\u00a0/g, ' ');
+
 function serializeNode(node: Node): string {
   let text = '';
   for (const child of node.childNodes) {
     if (child.nodeType === Node.TEXT_NODE) {
-      text += child.nodeValue ?? '';
+      text += plainSpaces(child.nodeValue ?? '');
     } else if (child instanceof HTMLElement) {
       if (child.tagName === 'BR') {
         text += '\n';
@@ -168,7 +216,7 @@ export function serializeEditor(root: HTMLElement): string {
   for (const child of root.childNodes) {
     let s = '';
     if (child.nodeType === Node.TEXT_NODE) {
-      s = child.nodeValue ?? '';
+      s = plainSpaces(child.nodeValue ?? '');
     } else if (child instanceof HTMLElement) {
       s = serializeNode(child);
     }
@@ -213,7 +261,7 @@ function findBoundaryAtOffset(root: HTMLElement, pos: number): { node: Node; off
   let remaining = pos;
   let first = true;
   for (const child of root.childNodes) {
-    const s = child.nodeType === Node.TEXT_NODE ? child.nodeValue ?? '' : child instanceof HTMLElement ? serializeNode(child) : '';
+    const s = child.nodeType === Node.TEXT_NODE ? plainSpaces(child.nodeValue ?? '') : child instanceof HTMLElement ? serializeNode(child) : '';
     if (!s && !(child instanceof HTMLElement && child.hasAttribute('data-line'))) continue;
     if (!first) {
       if (remaining === 0) break; // end of previous line
@@ -294,108 +342,83 @@ export function getSelectedCharRange(root: HTMLElement, expandWords = true): { s
   return { start, end };
 }
 
-export function lineTag(lineEl: HTMLElement): string | null {
-  const tagSpan = lineEl.querySelector('[data-raw]');
-  if (tagSpan instanceof HTMLElement) {
-    return tagSpan.getAttribute('data-raw');
-  }
-  return null;
-}
-
-export function setTagOnLine(lineEl: HTMLElement, tagId: string, tagPreviewMode: TagPreviewMode): void {
-  const existing = lineEl.querySelector('[data-raw]');
-  if (existing instanceof HTMLElement && existing.hasAttribute('data-raw')) {
-    existing.setAttribute('data-raw', tagId);
-    if (tagPreviewMode === 'chip') {
-      const label = getTagLabel(tagId);
-      existing.textContent = label;
-      const bg = TAG_COLOR_MAP[tagId] || 'transparent';
-      (existing as HTMLElement).style.cssText = `display:inline-flex;align-items:center;padding:0 6px;border-radius:4px;font-size:11px;font-weight:700;line-height:1.4;cursor:default;background:${bg};color:${getContrastColor(bg)};margin:0 1px;`;
-    } else if (tagPreviewMode === 'full') {
-      existing.textContent = tagId;
-    }
-    return;
-  }
-  const span = document.createElement('span');
-  span.setAttribute('data-raw', tagId);
-  span.contentEditable = 'false';
-  const bg = TAG_COLOR_MAP[tagId] || 'transparent';
-  if (tagPreviewMode === 'hidden') {
-    span.style.display = 'none';
-  } else if (tagPreviewMode === 'chip') {
-    const label = getTagLabel(tagId);
-    span.textContent = label;
-    span.style.cssText = `display:inline-flex;align-items:center;padding:0 6px;border-radius:4px;font-size:11px;font-weight:700;line-height:1.4;cursor:default;background:${bg};color:${getContrastColor(bg)};margin:0 1px;`;
-  } else {
-    span.textContent = tagId;
-    span.style.cssText = `display:inline;cursor:default;color:${bg};`;
-  }
-  lineEl.insertBefore(span, lineEl.firstChild);
-}
-
-export function isSectionTagNode(root: HTMLElement): boolean {
-  const sel = window.getSelection();
-  if (!sel || sel.rangeCount === 0) return false;
-  let node: Node | null = sel.anchorNode;
-  while (node && node !== root) {
-    if (node instanceof HTMLElement && node.classList.contains('section-tag')) return true;
-    node = node.parentNode;
-  }
-  return false;
-}
-
-export function findNextWord(raw: string, fromPos: number): { start: number; end: number } | null {
-  for (let i = fromPos; i < raw.length; i++) {
-    if (raw[i] === '[') {
-      const close = raw.indexOf(']', i);
-      if (close === -1) break;
-      i = close;
-      continue;
-    }
-    if (/\s/.test(raw[i])) continue;
-    const start = i;
-    while (i < raw.length && /\S/.test(raw[i])) i++;
-    return { start, end: i };
-  }
-  return null;
-}
-
-// Module-level editor ref for synchronous paint from TrackBar
+// Module-level editor ref
 let _editorRef: HTMLElement | null = null;
-let _pendingPaint = false;
 
 export function setEditorRef(el: HTMLElement | null) { _editorRef = el; }
 export function getEditorRef() { return _editorRef; }
-export function isPaintPending() { return _pendingPaint; }
-export function clearPaintPending() { _pendingPaint = false; }
 
-export function paintAtCursor(
-  tagId: string,
-  tagColorMap: Record<string, string>
-): string | null {
+// Explicit caret target for the next re-render (e.g. end of pasted text). When
+// set, LyricsBuilder uses it instead of the prefix/suffix diff.
+let _pendingCaret: number | null = null;
+export function setPendingCaret(pos: number | null) { _pendingCaret = pos; }
+export function takePendingCaret(): number | null { const p = _pendingCaret; _pendingCaret = null; return p; }
+
+// Set by a voicing change so the next re-render flashes the words whose voice changed.
+let _flashRequested = false;
+export function requestVoiceFlash() { _flashRequested = true; }
+export function takeVoiceFlashRequest(): boolean { const f = _flashRequested; _flashRequested = false; return f; }
+
+/**
+ * The editor's current non-collapsed selection (serialized offsets), or null.
+ * Read on pointer-down of a palette button, before the press can move focus or
+ * clear the selection.
+ */
+export function captureEditorSelection(): { start: number; end: number } | null {
   if (!_editorRef) return null;
-  const currentRaw = serializeEditor(_editorRef);
-  let range = getSelectedCharRange(_editorRef);
-  if (!range && _lastCaretPos !== null) {
-    // Focus moved to the palette: fall back to the last caret position in the editor.
-    range = expandCaretToWord(currentRaw, Math.min(_lastCaretPos, currentRaw.length));
-  }
-  if (!range) {
-    _pendingPaint = true;
-    return null;
-  }
+  const sel = window.getSelection();
+  if (!sel || sel.rangeCount === 0 || sel.isCollapsed) return null;
+  const range = sel.getRangeAt(0);
+  if (!_editorRef.contains(range.commonAncestorContainer)) return null;
+  const start = getCharOffset(_editorRef, range.startContainer, range.startOffset);
+  const end = getCharOffset(_editorRef, range.endContainer, range.endOffset);
+  return start < end ? { start, end } : null;
+}
 
-  if (isSectionTagNode(_editorRef)) {
-    const closeBracket = currentRaw.indexOf(']', range.end);
-    if (closeBracket === -1) return null;
-    const nextWord = findNextWord(currentRaw, closeBracket + 1);
-    if (!nextWord) return null;
-    return applyTagToWord(currentRaw, nextWord.start, nextWord.end, tagId, tagColorMap);
+/** Serialized char offset under a screen point, or null if outside the editor. */
+export function charOffsetFromPoint(root: HTMLElement, x: number, y: number): number | null {
+  const doc = document as Document & {
+    caretPositionFromPoint?: (x: number, y: number) => { offsetNode: Node; offset: number } | null;
+    caretRangeFromPoint?: (x: number, y: number) => Range | null;
+  };
+  let node: Node | null = null;
+  let offset = 0;
+  if (doc.caretPositionFromPoint) {
+    const p = doc.caretPositionFromPoint(x, y);
+    if (p) { node = p.offsetNode; offset = p.offset; }
+  } else if (doc.caretRangeFromPoint) {
+    const r = doc.caretRangeFromPoint(x, y);
+    if (r) { node = r.startContainer; offset = r.startOffset; }
   }
+  if (!node || !root.contains(node)) return null;
+  return getCharOffset(root, node, offset);
+}
 
-  if (range.start === range.end) {
-    return applyTagToWord(currentRaw, range.start, range.end, tagId, tagColorMap);
-  } else {
-    return applyTagToSelection(currentRaw, range.start, range.end, tagId, tagColorMap);
+export type VoiceHit =
+  | { kind: 'word'; start: number; end: number }
+  | { kind: 'section'; start: number; end: number }
+  | { kind: 'voice-tag'; start: number; end: number };
+
+/**
+ * What a tap that places a waiting voice is on. A word → that word. A section
+ * header or voice chip → that tag. Anywhere else (spaces, line ends) → the
+ * caret rule: inside/touching a word → that word, else the next word on the line.
+ */
+export function hitTestVoiceTap(root: HTMLElement, x: number, y: number): VoiceHit | null {
+  const el = document.elementFromPoint(x, y);
+  if (el && root.contains(el)) {
+    const tagged = el.closest('[data-start]');
+    if (tagged instanceof HTMLElement && root.contains(tagged)) {
+      const start = Number(tagged.getAttribute('data-start'));
+      const end = Number(tagged.getAttribute('data-end'));
+      if (tagged.hasAttribute('data-word')) return { kind: 'word', start, end };
+      if (tagged.classList.contains('section-tag')) return { kind: 'section', start, end };
+      if (tagged.hasAttribute('data-voice-tag')) return { kind: 'voice-tag', start, end };
+    }
   }
+  const pos = charOffsetFromPoint(root, x, y);
+  if (pos === null) return null;
+  const raw = serializeEditor(root);
+  const { start, end } = expandCaretToWord(raw, Math.min(pos, raw.length));
+  return start < end ? { kind: 'word', start, end } : null;
 }
