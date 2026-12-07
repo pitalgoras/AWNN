@@ -1,5 +1,5 @@
 import { describe, it, expect } from 'vitest';
-import { parseLyrics, expandCaretToWord, applyTagToSelection, buildTagColorMap, collapseEmptyVoicings, moveVoicingsToWords, cleanupLyrics, fillVoiceFrom, brushVoice, eraseVoiceChange, dropRedundantVoicings, findNextWord, expandRangeToWords, voiceAt, insertVoiceAt } from './lyricsCore';
+import { parseLyrics, expandCaretToWord, applyTagToSelection, buildTagColorMap, collapseEmptyVoicings, moveVoicingsToWords, caretAfterSection, cleanupLyrics, fillVoiceFrom, brushVoice, eraseVoiceChange, dropRedundantVoicings, findNextWord, expandRangeToWords, voiceAt, insertVoiceAt } from './lyricsCore';
 
 const word = (raw: string, pos: number) => {
   const { start, end } = expandCaretToWord(raw, pos);
@@ -302,5 +302,29 @@ describe('moveVoicingsToWords', () => {
   it('is stable when applied twice', () => {
     const once = move('[S]\n\none [A]\n\ntwo');
     expect(move(once)).toBe(once);
+  });
+});
+
+describe('caretAfterSection', () => {
+  const map = buildTagColorMap([]);
+  /** Text with "|" where the cursor lands after tapping the first [Verse]. */
+  const tap = (raw: string) => {
+    const pos = caretAfterSection(raw, raw.indexOf('[Verse]') + '[Verse]'.length, map);
+    return raw.slice(0, pos) + '|' + raw.slice(pos);
+  };
+
+  it('goes to the start of the next line', () => {
+    expect(tap('[Verse]\nHello')).toBe('[Verse]\n|Hello');
+    expect(tap('one\n[Verse]\n\ntwo')).toBe('one\n[Verse]\n|\ntwo');
+  });
+
+  it('skips time and voicing tags', () => {
+    expect(tap('[Verse]\n[T:1.50] [S] Hello')).toBe('[Verse]\n[T:1.50] [S] |Hello');
+  });
+
+  it('stays right after the header otherwise', () => {
+    expect(tap('[Verse]')).toBe('[Verse]|');
+    expect(tap('[Verse] Hello\ntwo')).toBe('[Verse]| Hello\ntwo');
+    expect(tap('[Verse]\n[Chorus]\nHello')).toBe('[Verse]|\n[Chorus]\nHello');
   });
 });

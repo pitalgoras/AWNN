@@ -395,6 +395,25 @@ export function findNextWord(raw: string, fromPos: number): { start: number; end
   return null;
 }
 
+/**
+ * Where the cursor goes when a section header ending at `sectionEnd` is tapped:
+ * where the section's first words go. That is the start of the next line, after
+ * its time and voicing tags, so typed text gets the section's voice. If text
+ * follows on the header's own line, or the next line is another header (or
+ * there is none), it is right after the header.
+ */
+export function caretAfterSection(raw: string, sectionEnd: number, tagColorMap: Record<string, string>): number {
+  const nl = raw.indexOf('\n', sectionEnd);
+  if (nl === -1 || raw.slice(sectionEnd, nl).trim()) return sectionEnd;
+  let pos = nl + 1;
+  let m: RegExpMatchArray | null;
+  while ((m = raw.slice(pos).match(/^[ \t]*(\[[^\]\n]+\])[ \t]*/))) {
+    if (!/^\[T:\d+(\.\d+)?\]$/.test(m[1]) && !isVoicingTagText(m[1], tagColorMap)) return sectionEnd;
+    pos += m[0].length;
+  }
+  return pos;
+}
+
 /** Widen [start, end) so it never cuts a word in half (selections from the editor). */
 export function expandRangeToWords(raw: string, start: number, end: number): { start: number; end: number } {
   const isWordCh = (c: string | undefined) => c !== undefined && /\S/.test(c) && c !== '[' && c !== ']';

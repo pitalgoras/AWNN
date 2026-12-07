@@ -135,6 +135,16 @@ function applyVoiceBar(lineDiv: HTMLElement, line: ParsedLine): void {
   lineDiv.style.borderImage = `linear-gradient(to bottom, ${stops}) 1`;
 }
 
+/**
+ * Placeholder that lets the cursor stand on a line without text. Browsers skip
+ * a line element with nothing in it. data-raw="" → not part of the lyrics text.
+ */
+function fillerBreak(): HTMLElement {
+  const br = document.createElement('br');
+  br.setAttribute('data-raw', '');
+  return br;
+}
+
 export function renderRawToDOM(container: HTMLElement, parsedLines: ParsedLine[], tagPreviewMode: TagPreviewMode): void {
   const frag = document.createDocumentFragment();
 
@@ -145,6 +155,7 @@ export function renderRawToDOM(container: HTMLElement, parsedLines: ParsedLine[]
       emptyDiv.className = 'w-full leading-[1.5rem] min-h-[1.5rem]';
       emptyDiv.style.paddingLeft = '6px';
       emptyDiv.style.borderLeft = '3px solid transparent';
+      emptyDiv.appendChild(fillerBreak());
       frag.appendChild(emptyDiv);
       continue;
     }
@@ -179,6 +190,10 @@ export function renderRawToDOM(container: HTMLElement, parsedLines: ParsedLine[]
       }
     }
 
+    // Lines with only time/voicing tags have no text for the cursor either.
+    // (Not for section headers: they are blocks, it would add a blank line.)
+    if (line.elements.every(el => el.type === 'time-tag' || el.type === 'voice-tag')) lineDiv.appendChild(fillerBreak());
+
     if (hasContent) frag.appendChild(lineDiv);
   }
 
@@ -198,10 +213,10 @@ function serializeNode(node: Node): string {
     if (child.nodeType === Node.TEXT_NODE) {
       text += plainSpaces(child.nodeValue ?? '');
     } else if (child instanceof HTMLElement) {
-      if (child.tagName === 'BR') {
-        text += '\n';
-      } else if (child.hasAttribute('data-raw')) {
+      if (child.hasAttribute('data-raw')) {
         text += child.getAttribute('data-raw') ?? '';
+      } else if (child.tagName === 'BR') {
+        text += '\n';
       } else {
         text += serializeNode(child);
       }
@@ -211,16 +226,16 @@ function serializeNode(node: Node): string {
 }
 
 /**
- * Remove the filler <br> browsers keep at the end of a line (new empty lines,
- * trailing spaces), which would otherwise serialize as an extra newline. Call
- * only right before a re-render.
+ * Mark the filler <br> browsers keep at the end of a line (new empty lines,
+ * trailing spaces) as not being text, so it does not serialize as an extra
+ * newline. It stays in the DOM: the cursor needs it on empty lines.
  */
-export function dropFillerBreaks(root: HTMLElement): void {
+export function markFillerBreaks(root: HTMLElement): void {
   for (const line of Array.from(root.children)) {
     if (line.tagName !== 'DIV') continue;
     let last: Node | null = line.lastChild;
     while (last instanceof HTMLElement && last.tagName !== 'BR' && !last.hasAttribute('data-raw')) last = last.lastChild;
-    if (last instanceof HTMLElement && last.tagName === 'BR') last.remove();
+    if (last instanceof HTMLElement && last.tagName === 'BR') last.setAttribute('data-raw', '');
     // Lines created by the browser must survive serialization when empty.
     if (!line.hasAttribute('data-line')) line.setAttribute('data-line', '');
   }
@@ -303,7 +318,7 @@ function findInNode(node: Node, pos: number): { node: Node; offset: number } {
       remaining -= len;
     } else if (c instanceof HTMLElement) {
       const isAtom = c.tagName === 'BR' || c.hasAttribute('data-raw');
-      const len = c.tagName === 'BR' ? 1 : c.hasAttribute('data-raw') ? (c.getAttribute('data-raw') ?? '').length : serializeNode(c).length;
+      const len = c.hasAttribute('data-raw') ? (c.getAttribute('data-raw') ?? '').length : c.tagName === 'BR' ? 1 : serializeNode(c).length;
       if (isAtom) {
         if (remaining === 0) return { node, offset: i };       // before the tag/br
         if (remaining < len) return { node, offset: i + 1 };   // inside a tag → after it
@@ -408,6 +423,12 @@ export function charOffsetFromPoint(root: HTMLElement, x: number, y: number): nu
   }
   if (!node || !root.contains(node)) return null;
   return getCharOffset(root, node, offset);
+}
+
+/** Live serialized offset of the end of a tag element (section header, chip). */
+export function tagEndOffset(root: HTMLElement, tag: HTMLElement): number {
+  const parent = tag.parentNode!;
+  return getCharOffset(root, parent, Array.prototype.indexOf.call(parent.childNodes, tag)) + (tag.getAttribute('data-raw') ?? '').length;
 }
 
 export type VoiceHit =
