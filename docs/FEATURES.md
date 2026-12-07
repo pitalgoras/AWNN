@@ -84,6 +84,7 @@ This document tracks the features discussed, planned, implemented, and discarded
   - **When tracks fit with room:** left 2-col panel hidden → lyrics viewer gains width; LVP-style `grid grid-cols-3` combo bar fills empty vertical space below tracks inside the aside.
   - **When tracks overflow:** left 2-col panel visible (always accessible); bottom bar hidden (would scroll away uselessly).
   - Combo bar reuses exact LVP markup: `displayTags.slice(0, 8)` + `+` button, `grid grid-cols-3`.
+  - **Combo buttons (2026-12-07):** the side panel uses one column when its height allows, more only when needed *(past: always 2 columns)*. The fit check counts every combo row below the tracks *(past: one row)*. In portrait, combos fill downwards in the same three rows as record, mute and voice, and the palette scrolls sideways if it is wider than the screen *(past: rows of 3, at most 8 combos)*. Minimum screen: 375 × 667 (iPhone SE).
   - Track data files: `TrackBar.tsx` (all layout logic), `useStore.ts` (`btnSize`, `tracks`).
 - [x] **Latency Compensation (Data-Level):** 
   - Offset newly recorded clips by subtracting a global latency value (e.g., in milliseconds) from their `startPosition` so visuals match the audio.

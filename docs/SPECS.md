@@ -114,6 +114,7 @@ AWNN is a web-based **Song Builder** for choirs: record separate voices (Instrum
      * **When room exists (tracksFit=true):** Left 2-col combo panel is not rendered → sidebar shrinks → lyrics viewer gets the width. LVP-style `grid grid-cols-3` combo bar renders below tracks inside the aside, filling empty vertical space.
      * **When no room (tracksFit=false):** Left 2-col combo panel renders as always-accessible column. Bottom bar is hidden (would scroll away).
      * Combo bar uses exact LVP markup: `displayTags.slice(0, 8)` buttons + `+` button, `grid grid-cols-3`, `p-1.5` with `border-t`.
+     * **Combo buttons (2026-12-07):** the side panel uses one column when its height allows, more only when needed *(past: always 2 columns)*. The fit check counts every combo row below the tracks *(past: one row)*. In portrait, combos fill downwards in the same three rows as record, mute and voice, and the palette scrolls sideways if it is wider than the screen *(past: rows of 3, at most 8 combos)*. Minimum screen: 375 × 667 (iPhone SE).
      * Initial state is `false` (left panel shown) to avoid layout flash; observer corrects on first frame.
 
 ## Layout System: Portrait Toolbar

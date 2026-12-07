@@ -77,6 +77,7 @@
 - **Room exists**: Left 2-col combo panel hidden → sidebar collapses → lyrics viewer gets width. LVP-style `grid grid-cols-3` combo bar fills empty vertical space below tracks inside the aside.
 - **No room**: Left 2-col combo panel visible (always accessible). Bottom bar hidden (would scroll away).
 - **Formula rationale**: Uses `btnSize` (fixed button dimension) not elastic `trackHeight` — buttons have a minimum size regardless of elastic track expansion. `+6` per track = 2px padding-top + 1px border-bottom + 3px breathing room. `+26` for bar = 1px border-top + 24px p-1.5 + 1px safety.
+- **Combo buttons (2026-12-07):** the side panel uses one column when its height allows, more only when needed *(past: always 2 columns)*. The fit check counts every combo row below the tracks *(past: one row)*. In portrait, combos fill downwards in the same three rows as record, mute and voice, and the palette scrolls sideways if it is wider than the screen *(past: rows of 3, at most 8 combos)*. Minimum screen: 375 × 667 (iPhone SE).
 - **Combo bar cloned from LVP**: `displayTags.slice(0, 8)` + `+` button, `grid grid-cols-3`, `p-1.5 border-t`.
 
 ### Toolbar Tier System (2026-05-15) — past, superseded by the UI Tidy layouts (2026-05-29)

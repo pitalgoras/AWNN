@@ -108,23 +108,34 @@ export const TrackBar = ({ mode = 'mixer' as const, handlers }: { mode?: 'mixer'
 
   const asideRef = useRef<HTMLElement>(null);
   const tracksContainerRef = useRef<HTMLDivElement>(null);
-  const [tracksFit, setTracksFit] = useState(false);
+  const [asideHeight, setAsideHeight] = useState(0);
+  const isBottomPalette = mode === 'lyrics' && isPortrait && screenSize === 'small';
 
+  // The aside only exists in the sidebar layout: re-observe when it comes back
+  // (e.g. after rotating the phone).
   useEffect(() => {
     const aside = asideRef.current;
     if (!aside) return;
     const ro = new ResizeObserver(() => {
-      const nonMetro = (tracks || []).filter(t => t.id !== 'metronome');
-      const cap = btnSize + 6;
-      const needTrackH = nonMetro.length * cap;
-      const barH = btnSize + 26;
-      const result = needTrackH + barH <= aside.clientHeight;
-      console.log('=== tracksFit === tracks:', nonMetro.length, 'btnSize:', btnSize, 'cap:', cap, 'need:', needTrackH + barH, 'asideH:', aside.clientHeight, 'result:', result);
-      setTracksFit(result);
+      // Only count what is on screen (100vh can extend below the browser bars).
+      setAsideHeight(Math.min(aside.clientHeight, window.innerHeight - aside.getBoundingClientRect().top));
     });
     ro.observe(aside);
     return () => ro.disconnect();
-  }, [tracks, btnSize]);
+  }, [isBottomPalette]);
+
+  // Combo voices + the "+" button. Below the tracks they take rows of 3; if that
+  // does not fit, they get their own panel, in as few columns as its height allows.
+  const COMBO_GAP = 4;
+  const comboCount = displayTags.length + 1;
+  const nonMetronomeTracks = (tracks || []).filter(t => t.id !== 'metronome').length;
+  const comboBarRows = Math.ceil(comboCount / 3);
+  const comboBarHeight = comboBarRows * btnSize + (comboBarRows - 1) * COMBO_GAP + 13; // p-1.5 + border
+  const tracksFit = asideHeight > 0 && nonMetronomeTracks * (btnSize + 6) + comboBarHeight <= asideHeight;
+  const comboPanelRows = asideHeight === 0 ? comboCount : Math.max(1, Math.min(comboCount, Math.floor((asideHeight - 16 + COMBO_GAP) / (btnSize + COMBO_GAP)))); // p-1.5 + mt-1
+
+  // Exact size, so voices, record, mute and combos line up.
+  const btnBox: React.CSSProperties = { width: btnSize, height: btnSize, minHeight: btnSize, flexShrink: 0 };
 
   // Voice palette (lyrics mode). One use per press:
   // - text selected in the editor → the voice is applied to it right away;
@@ -192,15 +203,49 @@ export const TrackBar = ({ mode = 'mixer' as const, handlers }: { mode?: 'mixer'
 
 
 
+  /** Combo voices and "+". `rows`: fill top to bottom in that many rows; otherwise rows of 3. */
+  const renderComboGrid = (rows?: number) => (
+    <div
+      className="grid shrink-0 content-start justify-start"
+      style={{
+        gap: COMBO_GAP,
+        ...(rows
+          ? { gridAutoFlow: 'column', gridTemplateRows: `repeat(${rows}, ${btnSize}px)`, gridAutoColumns: `${btnSize}px` }
+          : { gridTemplateColumns: `repeat(3, ${btnSize}px)` }),
+      }}
+    >
+      {displayTags.map(tag => (
+        <button key={tag.id}
+          onPointerDown={(e) => handleVoicePointerDown(e, tag.id)}
+          onPointerUp={(e) => handleVoicePointerUp(e, tag.id)}
+          onPointerLeave={handleVoicePointerLeave}
+          className={cn("rounded font-bold transition-all select-none overflow-hidden", getToolbarBtnClass(true), tagStateClass(tag.id))}
+          style={{ ...btnBox, backgroundColor: tag.color, color: getContrastColor(tag.color) }}
+        >
+          {tag.label}
+        </button>
+      ))}
+      <button
+        onClick={() => setShowVoicingChooser(true)}
+        className={cn("rounded font-bold transition-all select-none", getToolbarBtnClass(true), "bg-zinc-800 text-zinc-400 hover:bg-zinc-700")}
+        style={btnBox}
+        title="Add a combined voice"
+      >+</button>
+    </div>
+  );
+
   return (
     <>
-      {mode === 'lyrics' && isPortrait && screenSize === 'small' ? (
-        <div className="fixed bottom-0 left-0 right-0 z-50 bg-zinc-900 border-t border-zinc-800 p-1.5">
-          <div className="flex flex-row gap-3">
+      {isBottomPalette ? (
+        /* Three rows: record, mute, voice; combos continue in the same rows.
+           Fits 375 px (iPhone SE) with 5 tracks and 8 combos; scrolls sideways beyond that. */
+        <div className="fixed bottom-0 left-0 right-0 z-50 bg-zinc-900 border-t border-zinc-800 p-1.5 overflow-x-auto">
+          <div className="flex flex-row gap-3 w-max">
             <div className="flex flex-row gap-1.5 shrink-0">
               {(tracks || []).filter(t => t.id !== 'metronome').map(track => (
               <div key={track.id} className="flex flex-col items-center gap-1 shrink-0">
                 <button
+                  style={btnBox}
                   onClick={() => handleRecord(track.id)}
                   className={cn(
                     "rounded flex items-center justify-center transition-colors",
@@ -213,6 +258,7 @@ export const TrackBar = ({ mode = 'mixer' as const, handlers }: { mode?: 'mixer'
                   <Mic className="w-4 h-4" />
                 </button>
                 <button
+                  style={btnBox}
                   onClick={() => {
                     const t = useStore.getState().tracks.find(t => t.id === track.id);
                     if (t) useStore.getState().updateTrack(t.id, { isMuted: !t.isMuted });
@@ -234,79 +280,23 @@ export const TrackBar = ({ mode = 'mixer' as const, handlers }: { mode?: 'mixer'
                     getToolbarBtnClass(true),
                     tagStateClass(`[${getTrackTagLabel(track)}]`)
                   )}
-                  style={{ backgroundColor: track.color, color: getContrastColor(track.color) }}
+                  style={{ ...btnBox, backgroundColor: track.color, color: getContrastColor(track.color) }}
                 >
                   {getTrackShortLabel(track, 3)}
                 </button>
               </div>
             ))}
             </div>
-            <div className="grid grid-cols-3 gap-1 shrink-0 items-start">
-              {displayTags.slice(0, 8).map(tag => (
-                <button key={tag.id}
-                  onPointerDown={(e) => handleVoicePointerDown(e, tag.id)}
-                  onPointerUp={(e) => handleVoicePointerUp(e, tag.id)}
-                  onPointerLeave={handleVoicePointerLeave}
-                  className={cn(
-                    "rounded font-bold transition-all select-none",
-                    getToolbarBtnClass(true),
-                    tagStateClass(tag.id)
-                  )}
-                  style={{ backgroundColor: tag.color, color: getContrastColor(tag.color) }}
-                >
-                  {tag.label}
-                </button>
-              ))}
-              <button key="add-combo"
-                onClick={() => setShowVoicingChooser(true)}
-                className={cn("rounded font-bold transition-all select-none", getToolbarBtnClass(true), "bg-zinc-800 text-zinc-400 hover:bg-zinc-700")}
-              >+</button>
-            </div>
+            {renderComboGrid(3)}
           </div>
         </div>
       ) : (
         /* Landscape sidebar */
         <div className="flex">
-          {/* Combo tags panel (left) - visible when tracks need scrolling */}
+          {/* Combo tags panel (left) - when there is no room below the tracks */}
           {!tracksFit && mode === 'lyrics' && (
             <div className="bg-zinc-900/30 border-r border-zinc-800 p-1.5 flex flex-col shrink-0 mt-1">
-              <div className="grid grid-cols-2 gap-1.5 items-start">
-                {fixedComboTags.map(tag => (
-                  <button key={tag.id}
-                    onPointerDown={(e) => handleVoicePointerDown(e, tag.id)}
-                    onPointerUp={(e) => handleVoicePointerUp(e, tag.id)}
-                    onPointerLeave={handleVoicePointerLeave}
-                    className={cn(
-                      "rounded font-bold transition-all select-none",
-                      getToolbarBtnClass(true),
-                      tagStateClass(tag.id)
-                    )}
-                    style={{ backgroundColor: tag.color, color: getContrastColor(tag.color) }}
-                  >
-                    {tag.label}
-                  </button>
-                ))}
-                {customTags.map(tag => (
-                  <button key={tag.id}
-                    onPointerDown={(e) => handleVoicePointerDown(e, tag.id)}
-                    onPointerUp={(e) => handleVoicePointerUp(e, tag.id)}
-                    onPointerLeave={handleVoicePointerLeave}
-                    className={cn(
-                      "rounded font-bold transition-all select-none",
-                      getToolbarBtnClass(true),
-                      tagStateClass(tag.id)
-                    )}
-                    style={{ backgroundColor: tag.color, color: getContrastColor(tag.color) }}
-                  >
-                    {tag.label}
-                  </button>
-                ))}
-                <button key="add-combo"
-                  onClick={() => setShowVoicingChooser(true)}
-                  style={{ gridColumn: 1 }}
-                  className={cn("rounded font-bold transition-all select-none", getToolbarBtnClass(true), "bg-zinc-800 text-zinc-400 hover:bg-zinc-700")}
-                >+</button>
-              </div>
+              {renderComboGrid(comboPanelRows)}
             </div>
           )}
 
@@ -525,28 +515,8 @@ export const TrackBar = ({ mode = 'mixer' as const, handlers }: { mode?: 'mixer'
 
             {/* LVP-style combo bar (inside aside, below tracks) - fills empty vertical space */}
             {tracksFit && mode === 'lyrics' && (
-              <div className="border-t border-zinc-800 p-1.5">
-                <div className="grid grid-cols-3 gap-1 items-start">
-                  {displayTags.slice(0, 8).map(tag => (
-                    <button key={tag.id}
-                      onPointerDown={(e) => handleVoicePointerDown(e, tag.id)}
-                      onPointerUp={(e) => handleVoicePointerUp(e, tag.id)}
-                      onPointerLeave={handleVoicePointerLeave}
-                      className={cn(
-                        "rounded font-bold transition-all select-none",
-                        getToolbarBtnClass(true),
-                        tagStateClass(tag.id)
-                      )}
-                      style={{ backgroundColor: tag.color, color: getContrastColor(tag.color) }}
-                    >
-                      {tag.label}
-                    </button>
-                  ))}
-                  <button key="add-combo"
-                    onClick={() => setShowVoicingChooser(true)}
-                    className={cn("rounded font-bold transition-all select-none", getToolbarBtnClass(true), "bg-zinc-800 text-zinc-400 hover:bg-zinc-700")}
-                  >+</button>
-                </div>
+              <div className="border-t border-zinc-800 p-1.5 shrink-0">
+                {renderComboGrid()}
               </div>
             )}
           </aside>
