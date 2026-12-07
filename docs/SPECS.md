@@ -88,7 +88,7 @@ AWNN is a web-based **Song Builder** for choirs: record separate voices (Instrum
 22. **Seek Paths Blocked During Recording:** PlayheadSlider, double-click, container click all return early when isRecording is true.
     * Offers side-by-side VAD (Voice Activity Detection) visualizations (`VerticalHeatmap.tsx`) generated from track audio peaks to assist mapping.
      * "Scaled View" intelligently spaces lyric lines proportional to their tagged playback times, forming a visual timeline.
-     * **Section Tags:** Plain `[Name]` markers (e.g., `[Verse]`, `[Chorus]`) parsed into `type: 'section-tag'` elements by the tokenizer regex. Rendered as styled headers in display mode. Configurable via Settings → Section Tags. Insertable from button bar above textarea in edit mode. Not related to voicings/combo tags.
+     * **Section Tags:** Plain `[Name]` markers (e.g., `[Verse]`, `[Chorus]`) parsed into `type: 'section-tag'` elements by the tokenizer regex. Any `[text]` on one line that is not a voicing or time tag is a section. Rendered as styled, editable text with faint brackets. Configurable via Settings → Section Tags. Insertable from the **Section** menu in the lyrics toolbar. *(Past: letters, digits, spaces and `-+&` only; locked headers; a button per section above the text.)* Not related to voicings/combo tags.
      * **Voicing Label Algorithm:** Tags are only inserted when the voicing changes. The logic for applying a voicing label `X` to a word at position `startChar` is:
        1. **Backward scan:** From `startChar`, scan backwards (SOF) to find the nearest voicing tag `V` (`[ALL]`, `[S]`, `[A]`, `[T]`, `[B]`, `[S&A]`, `[T&B]`). If none, treat as default `[ALL]`.
        2. **"Right before" test:** `V` is "right before" the word if between `V`'s closing `]` and `startChar` there is only whitespace and/or non-voicing tags (e.g., `[T:12.5]`). No other text or voicing tags allowed.
@@ -108,18 +108,22 @@ AWNN is a web-based **Song Builder** for choirs: record separate voices (Instrum
  20. **LVL (Landscape Lyrics Sidebar) Layout (2026-05-18):**
      * Tracks are always single-row in lyrics mode (no double-row even at large track heights).
      * A `ResizeObserver` on the aside detects whether tracks + combo bar have vertical room:
-       - **Formula:** `tracks.length × (btnSize + 6) + (btnSize + 26) ≤ aside.clientHeight`
+       - **Formula:** `tracks × (btnSize + 6) + comboBarHeight ≤ visible aside height`, where `comboBarHeight = rows × btnSize + (rows − 1) × 4 + 13` and `rows = ceil((combos + 1) / 3)`
+       - *(Past formula: `tracks.length × (btnSize + 6) + (btnSize + 26) ≤ aside.clientHeight`)*
        - `btnSize + 6` = minimum per-track height (button + tight padding)
-       - `btnSize + 26` = combo bar height (button + border-top + p-1.5)
-     * **When room exists (tracksFit=true):** Left 2-col combo panel is not rendered → sidebar shrinks → lyrics viewer gets the width. LVP-style `grid grid-cols-3` combo bar renders below tracks inside the aside, filling empty vertical space.
-     * **When no room (tracksFit=false):** Left 2-col combo panel renders as always-accessible column. Bottom bar is hidden (would scroll away).
-     * Combo bar uses exact LVP markup: `displayTags.slice(0, 8)` buttons + `+` button, `grid grid-cols-3`, `p-1.5` with `border-t`.
+       - *(Past)* `btnSize + 26` = combo bar height (button + border-top + p-1.5)
+     * **When room exists (tracksFit=true):** Left combo panel is not rendered → sidebar shrinks → lyrics viewer gets the width. LVP-style `grid grid-cols-3` combo bar renders below tracks inside the aside, filling empty vertical space.
+     * **When no room (tracksFit=false):** Left combo panel renders as always-accessible column. Bottom bar is hidden (would scroll away).
+     * *(Past)* Combo bar uses exact LVP markup: `displayTags.slice(0, 8)` buttons + `+` button, `grid grid-cols-3`, `p-1.5` with `border-t`.
      * **Combo buttons (2026-12-07):** the side panel uses one column when its height allows, more only when needed *(past: always 2 columns)*. The fit check counts every combo row below the tracks *(past: one row)*. In portrait, combos fill downwards in the same three rows as record, mute and voice, and the palette scrolls sideways if it is wider than the screen *(past: rows of 3, at most 8 combos)*. Minimum screen: 375 × 667 (iPhone SE).
-     * Initial state is `false` (left panel shown) to avoid layout flash; observer corrects on first frame.
+     * Until the height is measured, `tracksFit` is `false` (left panel shown, one column) to avoid layout flash; observer corrects on first frame.
+
+## Layout System: Lyrics Toolbar (2026-12-07)
+Pinned above the lyrics scroll container, always one row, with buttons of `smallBtnSize` / `mediumBtnSize` / `largeBtnSize`. The waiting-voice hint is not part of it: it floats over the lyrics (`placeHint` in `LyricsBuilder.tsx`). Criteria: `ADAPTIVE_UI_CRITERIA.md`.
 
 ## Layout System: Portrait Toolbar
 
-### Small Portrait (<768px, orientation portrait)
+### Small Portrait, 3 rows — *(past: 2026-05-29 to 2026-12-07, Multitrack below 500px)*
 The header switches to a vertical flex layout with 3 horizontal sections (rows) inside a single `flex items-stretch` container:
 
 **Left Column:** Fixed natural width. Contains (top to bottom):
@@ -135,17 +139,17 @@ The header switches to a vertical flex layout with 3 horizontal sections (rows) 
 - Cues toggle + Fullscreen toggle
 - Locks (Move Lock, Envelope Lock, mixer mode only)
 
-### Wide Portrait (>=500px CSS width, orientation portrait)
+### Portrait, 2 rows (<768px, orientation portrait) — current *(past name: Wide Portrait, >=500px)*
 *(2026-12-07: this 2-row layout is now used at every portrait width below 768px, in both modes; the app name shows from 500px. The Narrow Portrait layout is past. The Lyrics/Multitrack button sits right next to the menu button or app name.)*
 
-A responsive 2-row layout activates. No `min-h` constraint — height determined by content (~64–72px). Each row is an `flex items-stretch` container with 3 columns using proportional flex ratios (`flex-[5] flex-[5] flex-[3]`) for elastic spacing:
+A responsive 2-row layout activates. No `min-h` constraint — height determined by content (89px with the default 36px buttons). Each row is an `flex items-stretch` container with 3 columns using proportional flex ratios (`flex-[5] flex-[5] flex-[3]`) for elastic spacing:
 
-**Row 1:** `| AWNN+Menu, AppMode (flex-[5], justify-between) | Transport (flex-[5], justify-center) | Cues, FS (flex-[3], justify-end) |`
+**Row 1:** `| Menu, AWNN (from 500px), AppMode (flex-[5], packed left; past: justify-between) | Transport (flex-[5], justify-center) | Cues, FS (flex-[3], justify-end) |`
 **Row 2:** `| Metronome, BPM/Sig, Pre-Roll (flex-[5], justify-between) | TimeDisplay (flex-[5], justify-center) | Locks (flex-[3], justify-end) |`
 
 The `flex-[5]` / `flex-[3]` ratios distribute available space proportionally. Left and center columns share equal weight (5 each), right column gets slightly less (3). Right column items use `justify-end` to sit flush right.
 
-### Narrow Portrait (<500px CSS width, orientation portrait) (cont.)
+### Narrow Portrait (<500px CSS width, orientation portrait) (cont.) — *(past, see above)*
 TimeDisplay is at the very bottom of the center column, pushed down by a `flex-1` wrapper around the transport buttons.
 
 ### Play Button Sizing

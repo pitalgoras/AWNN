@@ -1459,3 +1459,47 @@ A two-mode Edit/Paint design was considered and dropped to avoid mode-locking.
   fill, selection, undo/redo, eraser, typing with a waiting voice, typed tags, paste, section header,
   tap between words, start panel paste/type).
 
+## AA. Lyrics Editor Fixes, Editable Sections, Toolbar & Combo Layout (2026-12-07)
+
+Commits `0c93bc4`, `e2aece8`, `d0b0ef2`, `912d6e9`, `a0d882f`, `9921d91`. Current behaviour:
+`LYRICS_VOICING_WORKFLOW.md` (editor) and `ADAPTIVE_UI_CRITERIA.md` (layout).
+
+### Typing and voicing
+- **Typed text had no voice colour** until blur or the next voicing: typing was only saved then. It is now
+  saved after a 400 ms pause (`TYPING_COMMIT_MS`), which re-renders it. Skipped during IME composition,
+  with text selected, on an empty line, and while a `[` is unclosed. Side effect: one undo step per pause.
+- **A voice placed right after typing landed in the wrong place:** `hitTestVoiceTap` read
+  `data-start`/`data-end` from the last render. It now measures offsets in the live DOM.
+- **Empty lines are voiceless:** `moveVoicingsToWords` (in `store.setLyricsText`) moves a voicing tag past
+  line breaks, section headers and time tags to its first word. The optional `caret` argument keeps a tag
+  on the line being typed until the caret leaves it.
+
+### Empty lines and section headers
+- **The cursor skipped empty lines:** browsers do not place a caret in an element with no content. Empty
+  lines now hold `<br data-raw="">`, which serializes to nothing. `markFillerBreaks` marks the browser's own
+  trailing `<br>`s the same way. *(Past, same day: `dropFillerBreaks` removed them, which made the skipping
+  more frequent.)*
+- **Section headers are editable text**, with faint brackets. Any `[text]` on one line that is not a voicing
+  or time tag is a section, and an unpaired bracket is kept as text. `tagAround` keeps voices out of headers.
+  *(Past: a locked `contenteditable=false` block; names with accents, a leading digit or punctuation lost
+  their brackets. Also past, only in a preview (`d0b0ef2`): tapping a header moved the
+  cursor to the start of its text, `caretAfterSection`.)*
+- Headers are inline, not `display: block`: with a block, Enter split the header inside its line instead of
+  starting a new line. They lost their small top and bottom margins because of this.
+
+### Layout
+- **Combo voices:** one column in the landscape side panel when the height allows; in portrait, the same
+  three rows as record, mute and voice. Sizes are set inline (`btnBox`).
+- **Lyrics toolbar:** moved out of the scroll container; one row; buttons as big as the voice buttons;
+  section tags behind a **Section** menu.
+- **Waiting-voice hint:** floats over the lyrics (`placeHint`), at the top, or at the bottom when the cursor is
+  at the top. It ignores pointer events except on its X, so a tap on it reaches the word below.
+  *(Past: inside the toolbar, where it added a row on 667, 768 and 844 px wide screens.)*
+- **Top bar:** two rows in portrait at every width below 768 px, and the Lyrics/Multitrack button next to the
+  menu button or app name. Both problems dated from the 2026-05-29 tidy (`d875dd7`, `88f4773`, §Q/§R), not from
+  the lyrics work: screenshots of the Multitrack bar from `6ff85c0` to `912d6e9` were pixel-identical at ten sizes.
+
+### How it was checked
+Unit tests (88), plus scripted headless Chromium. Cursor movement, typing and Enter were run on a test page
+with the editor's text code; the top bar and the toolbar, menu and hint were run in the built app at 360–1440 px.
+Not scripted: Firefox, and real phones with an on-screen keyboard.

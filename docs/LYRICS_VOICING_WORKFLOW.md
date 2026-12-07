@@ -1,6 +1,6 @@
 # Lyrics Mode — Voicing Workflow (one mode)
 
-**Status: implemented 2026-12-03** (except §6, deferred). Outcome of a usability review focused on
+**Status: implemented 2026-12-03, refined 2026-12-07** (`devhistory.md` §AA; except §6, deferred). Outcome of a usability review focused on
 mobile. *(Past plan, same day: separate "Edit text" and "Paint" modes with tap-to-fill and drag-to-brush
 inside Paint. Dropped in favour of one mode to avoid mode-locking.)*
 
@@ -28,7 +28,7 @@ track has recordings). See `FEATURES.md` → Lyrics Start Panel.
 | Situation when a voice is pressed | Result |
 |---|---|
 | Text is selected in the editor | Applied to the selection now (widened to whole words); the voice after it is restored |
-| Nothing selected | The voice **waits** (button pulses, header hint "Tap where Alto starts, or type") |
+| Nothing selected | The voice **waits** (button pulses, floating hint "Tap where Alto starts, or type"; *past: hint in the toolbar*) |
 
 A waiting voice is placed by the next action, then cleared:
 
@@ -49,9 +49,9 @@ painted word.)*
 
 ## 4. Eraser, undo, feedback
 
-- **Eraser** (header): with a selection, removes the voice changes inside it; otherwise waits like a
+- **Eraser** (toolbar): with a selection, removes the voice changes inside it; otherwise waits like a
   voice — tap a word or chip to remove the voice change governing it; the previous voice continues.
-- **Undo / redo** (header buttons, Ctrl+Z / Ctrl+Shift+Z / Ctrl+Y). One step per change; typing
+- **Undo / redo** (toolbar buttons, Ctrl+Z / Ctrl+Shift+Z / Ctrl+Y). One step per change; typing
   is one step per pause *(past: per typing session)*. While there is uncommitted typing, the browser's own undo handles it.
 - **Flash:** after a voicing change, the words whose voice changed flash briefly.
 - **Voice bar:** a coloured bar on each line's left edge shows its voice(s), split when a line changes
@@ -60,6 +60,9 @@ painted word.)*
 
 ## 5. Editor details
 
+- Empty lines are voiceless: a voicing tag always sits right before its first word. A tag followed by empty
+  lines moves down past them (`moveVoicingsToWords`), once the cursor has left its line.
+  *(Past: it stayed where it was inserted.)*
 - Empty lines hold a placeholder `<br data-raw="">` so the cursor can stand on them; it is not part of
   the text. *(Past: empty line elements, which browsers skip.)*
 - The toolbar stays in place above the lyrics and is always one row; its buttons are as big as the voice

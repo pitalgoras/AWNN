@@ -58,7 +58,7 @@ This document tracks the features discussed, planned, implemented, and discarded
      5. **Cleanup**: `setLyricsCleanText` removes duplicate tags with text between them (line-by-line).
      6. **No empty voicings (invariant, enforced in `store.setLyricsText` via `collapseEmptyVoicings`):** a voicing never changes without at least one word. If two voicing tags have no word between them (only whitespace, newlines, `[T:…]` or section tags), the earlier one is removed — the last one wins: `[S] [A] Hello` → `[A] Hello`. A trailing tag at the very end of the text is kept. *(Past: `[X] [ALL]` and `[ALL] [X]` both collapsed to `[ALL]`, and a cleanup regex collapsed tag runs while also deleting time/section tags in between.)* **Empty lines are voiceless** (`moveVoicingsToWords`, also in `setLyricsText`): a voicing tag sits right before its first word, so `[S]`, empty line(s), text becomes empty line(s), `[S]` text. A tag on the line being typed moves only once the caret leaves that line.
      7. **Merge repeats:** after each voicing action, a tag repeating the voice already active is removed (`dropRedundantVoicings`, across lines).
-   - **Voicing workflow (2026-12-03, `docs/LYRICS_VOICING_WORKFLOW.md`):** voice buttons are one use per press. With text selected, the voice applies to the selection (`brushVoice`, whole words, previous voice restored after it). Otherwise it waits (pulsing button + header hint) until the next tap on the text — fill from that word to the next voice change (`fillVoiceFrom`) without moving the cursor or raising the keyboard — or the next typed/pasted text, where the tag is inserted (`insertVoiceAt`). Same voice again or Esc cancels. Eraser, undo/redo (store `lyricsUndo`/`lyricsRedo`), a flash on words whose voice changed, and a per-line voice bar. *(Past: a press painted the word at the cursor or at the last remembered cursor — the first press after opening lyrics mode painted the last word — and a 500 ms long-press toggled "Spree" mode, where taps painted words.)*
+   - **Voicing workflow (2026-12-03, `docs/LYRICS_VOICING_WORKFLOW.md`):** voice buttons are one use per press. With text selected, the voice applies to the selection (`brushVoice`, whole words, previous voice restored after it). Otherwise it waits (pulsing button + floating hint; *past: hint in the toolbar*) until the next tap on the text — fill from that word to the next voice change (`fillVoiceFrom`) without moving the cursor or raising the keyboard — or the next typed/pasted text, where the tag is inserted (`insertVoiceAt`). Same voice again or Esc cancels. Eraser, undo/redo (store `lyricsUndo`/`lyricsRedo`), a flash on words whose voice changed, and a per-line voice bar. *(Past: a press painted the word at the cursor or at the last remembered cursor — the first press after opening lyrics mode painted the last word — and a 500 ms long-press toggled "Spree" mode, where taps painted words.)*
    - Typed tags take effect when `]` is typed; paste inside the editor is plain text. Anchor icons on unanchored lines are faintly visible (no hover needed). *(Past: tags converted on blur; anchors appeared only on hover.)*
    - Vertical Heatmap that translates WebAudio peaks to a VAD (Voice Activity Detection) visualization per track.
 - [x] **Standalone `.awnn` File Export/Import:** Self-contained ZIP project (`metadata.json` + one WAV per phrase, deflate). *(Past: single JSON with Base64-encoded audio.)*
@@ -72,10 +72,17 @@ This document tracks the features discussed, planned, implemented, and discarded
   - **Not related to voicings/combo tags** — pure text labels for song sections.
   - Configurable list of section names via Settings (defaults: Intro, Verse, Chorus, Bridge, Outro).
   - **Section** menu in the lyrics toolbar *(past: one button per section)* — choosing one inserts `[Name]` on its own line **above the line containing the caret**, leaving that line intact; the caret stays on the same text (`insertSectionTag`). With no caret yet, the tag goes at the top. *(Past: inserted at the caret, splitting the line in two; earlier still, in a textarea edit mode.)*
-  - Styled in display mode as `text-zinc-500 italic uppercase tracking-[0.15em] text-[10px]` with `select-none`.
+  - Styled as small, bold, italic grey text with faint brackets. *(Past: `uppercase`, then without brackets, `select-none` and not editable.)*
   - Parser regex updated: section tag group `(\[[A-Za-z][A-Za-z0-9\s\-]*?\])` added after voice tags, before newlines. *(Now: any `[text]` on one line that is not a voicing or time tag; headers are editable in place, 2026-12-07.)*
   - Section tags are plain `[Name]` markers — they don't affect voicings, colors, or paint bucket logic.
-  - Editable as regular text in textarea (users can type/delete manually).
+  - Editable in place in the lyrics editor (2026-12-07). *(Past: as regular text in a textarea; then a locked block in the contenteditable editor.)*
+- [x] **Lyrics Toolbar (2026-12-07):**
+  - Pinned above the lyrics, always one row: Section menu, eraser, undo, redo | view, RAW, auto-sync. Buttons match the voice buttons (36/44/52 px). *(Past: scrolled away with the text, about 24 px buttons, one button per section, wrapped onto two rows on phones.)*
+  - The waiting-voice hint floats over the lyrics and stays away from the cursor. Taps pass through it; its X or Esc cancels.
+- [x] **Lyrics Editor Cursor & Typing Fixes (2026-12-07):**
+  - The cursor stops on empty lines. *(Past: it skipped them.)*
+  - Typed text takes its voice's colour after a 400 ms pause. *(Past: on blur or the next voicing.)*
+  - A voice placed right after typing lands on the tapped word. *(Past: positions from the last render were used.)*
 - [x] **LVL — Forced Single-Row + Resize-Adaptive Combo Bar (2026-05-18):**
   - Tracks always use single-row layout in lyrics mode (`useSingleRow = true`).
   - Old double-row-per-track behavior eliminated for lyrics sidebar.
@@ -179,18 +186,18 @@ This document tracks the features discussed, planned, implemented, and discarded
   - Centralized `toolbarBtn()` helper replacing all scattered `getBtnClass` patterns.
   - **Portrait top bar (2026-12-07):** two rows at every portrait width below 768px, in both modes; the Lyrics/Multitrack button sits right next to the menu button or app name. *(Past, 2026-05-29: Multitrack below 500px used the 3-row layout described next, and the button was pushed to the right edge of its column.)*
   - *(Past)* Portrait 3-column layout: left (Menu+AppMode, Pre-Roll, Metronome+BPM/Sig), center (transport + TimeDisplay), right (Cues+FS, Locks). Padding reduced (`px-4→px-1`, `gap-2→gap-1`).
-  - Responsive 2-row layout at >=500px: switches to 2×3 column grid — top row has side items + transport, bottom row has Metro+BPM+PreRoll + TimeDisplay + Locks.
+  - Responsive 2-row layout *(since 2026-12-07 at every portrait width below 768px; past: from 500px)*: switches to 2×3 column grid — top row has side items + transport, bottom row has Metro+BPM+PreRoll + TimeDisplay + Locks.
   - BPM label+value on same line, time signature centered below.
   - Pre-Roll sentence-case labels (`None`, `Always`, `Only Rec`), no `min-w`, no `uppercase`.
   - Play button size derived from `btnHeight × multiplier` (1.5 landscape, 1.2 small portrait).
   - Metronome muted: `text-zinc-400` (not `zinc-600`), no `opacity-50`.
   - **Landscape compact** — Icon-only menu, text-only AppMode, static BPM/Sig readout, Pre-Roll in right section, no TimeDisplay/Settings/Zoom in toolbar. Header padding `px-1.5`.
-  - **Shared render functions** — 11 functions extracted, used identically by all 3 layouts (3-column, 2-row, landscape).
+  - **Shared render functions** — 11 functions extracted, used identically by both layouts (2-row portrait, landscape). *(Past: 3 layouts, with the 3-column one.)*
   - **Elastic columns** — Wide portrait uses `flex-[5] flex-[5] flex-[3]` instead of `min-w` constraints.
   - **2-row height freed** — No `min-h-32`, height auto by content.
   - **AppMode icon** — Shows icon+text everywhere except narrow portrait.
   - **BPM/Sig ungrouped** from metronome in wide portrait, spreads independently.
-  - **TimeDisplay** — Pushed to bottom of center column in narrow portrait. Format: `"Bar 3    Beat 2"`, same styling as time line.
+  - **TimeDisplay** — *(Past: pushed to bottom of center column in narrow portrait.)* Format: `"Bar 3    Beat 2"`, same styling as time line.
   - TransportTimeDisplay: removed `formatTime(duration)` line.
   - AWNN branding on menu button in 2-row layout.
 

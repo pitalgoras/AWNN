@@ -5,7 +5,7 @@ older docs, commit messages and `devhistory.md` sections can be read in context.
 **Nothing in this file describes the current code** — for that, see
 `RECORDING_LOGIC.md`, `AUDIO_LOGIC_SPECS.md` and `SPECS.md`.
 
-Last reconciled against code: 2026-11-30 (branch `only1clock`).
+Last reconciled against code: 2026-11-30 (branch `only1clock`); §9 added 2026-12-07.
 
 ---
 
@@ -144,3 +144,24 @@ Recorded phrases also used to keep a redundant WAV `blob` alongside `audioBuffer
 | `latency-detector.worklet.js` | `calibration.worklet.js` |
 | `projectPersistence.ts`, `timeUtils.ts`, `audioSerialize.ts` | `projectIO.ts`, `timeFormat.ts`, (deleted) |
 | `/sandbox` route (DOM dump for wavesurfer-multitrack debugging) | Removed |
+
+---
+
+## 9. Past UI layouts and lyrics-editor behaviour
+
+Current criteria: `ADAPTIVE_UI_CRITERIA.md` and `LYRICS_VOICING_WORKFLOW.md`. Reasons: `devhistory.md` §Z and §AA.
+
+| Area | Past | Until | Now |
+|---|---|---|---|
+| Portrait top bar, Multitrack < 500 px | 3 columns, 3 rows (128 px) | 2026-12-07 | 2 rows (89 px), same as Lyrics mode |
+| Lyrics/Multitrack button, portrait | At the right edge of its column (`justify-between`) | 2026-12-07 | Next to the menu button or app name |
+| Lyrics toolbar | Scrolled with the text, about 24 px buttons, wrapped | 2026-12-07 | Pinned, one row, 36/44/52 px |
+| Section tags in the toolbar | One button per section | 2026-12-07 | **Section** menu |
+| Waiting-voice hint | In the toolbar, could add a row | 2026-12-07 | Floats over the lyrics |
+| Combo side panel, landscape | Always 2 columns | 2026-12-07 | As few columns as the height allows |
+| Combos, portrait | Rows of 3, at most 8 | 2026-12-07 | Three rows aligned with record, mute, voice; scrolls sideways |
+| Section headers in the editor | Locked block, limited characters | 2026-12-07 | Editable text, any `[text]` |
+| Empty lines in the editor | Empty element, skipped by the cursor | 2026-12-07 | Placeholder `<br data-raw="">` |
+| Saving typed text | On blur, on `]`, or on a voicing | 2026-12-07 | Also after a 400 ms pause |
+| Voicing tag before empty lines | Stayed where it was | 2026-12-07 | Moves to its first word |
+| Voice buttons | Painted at the cursor; long-press "Spree" mode | 2026-12-03 | One use per press |

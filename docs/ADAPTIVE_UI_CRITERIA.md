@@ -4,6 +4,35 @@
 > Edit/Done buttons are past behaviour (see "Edit Text Button Placement"). The contenteditable lyrics editor
 > from `plans/new-lyrics-contenteditable.md` (branch `new-lyrics`) is fully merged into the current branch.
 
+## CURRENT TOOLBAR & PALETTE CRITERIA (2026-12-07)
+
+These take precedence over the older sections below, which are kept as history.
+
+**In force**
+1. **Smallest supported screen:** 375 × 667 CSS px (iPhone SE). Nothing may overlap or run off it.
+2. **Pinned bars:** the lyrics toolbar never scrolls away with the text (see Viewport-Anchored Chrome Rule).
+3. **Stable height:** pressing a button must not change a bar's height or move the lyrics. Temporary messages
+   float over the content, away from the cursor, and let taps through.
+4. **Lyrics toolbar is one row:** Section menu, eraser, undo, redo on the left; view, RAW, auto-sync on the right.
+5. **Button size:** lyrics toolbar buttons are the same size as the voice and combo buttons: 36 / 44 / 52 px
+   for small / medium / large screens (`smallBtnSize`, `mediumBtnSize`, `largeBtnSize`).
+   *(Past: about 24 px. The 44 px minimum tap target below is not met on small screens, where 36 px is used.)*
+6. **Rarely used controls go one tap deeper** instead of taking space. Example: section tags in a menu.
+7. **Top bar in portrait (< 768 px):** two rows, in both modes. The Lyrics/Multitrack button is always next to
+   the menu button or app name, in the same place in both modes.
+8. **Combo voices:** as few columns as the height allows in the landscape side panel; in portrait, the same three
+   rows as record, mute and voice, scrolling sideways if too wide.
+
+**Open, not decided or not implemented**
+- **On-screen keyboard layout** (all devices with one): hide the second top-bar row and the record and mute
+  buttons while typing, and add a larger Undo and a "hide keyboard" button. Whether to hide the first row too,
+  and what to do about rewind, is undecided. The app does not yet resize for the keyboard (`h-screen`), so
+  the keyboard may cover the bottom palette.
+- **Combos at 844 × 390:** the stricter fit check moves them from under the tracks to a side column, which
+  takes 57 px of width from the lyrics.
+
+---
+
 ## ADAPTIVE UI CLARIFICATION ADDITIONS
 
 ### Viewport-Anchored Chrome Rule
@@ -73,12 +102,12 @@
 
 ### LVL — Forced Single-Row + Adaptive Combo Bar (2026-05-18)
 - **Single-row always**: In lyrics landscape mode, `useSingleRow = true` — tracks use one row with all buttons side-by-side.
-- **Adaptive combo relocation**: A `ResizeObserver` monitors the aside height. Computes whether `tracks × (btnSize + 6) + (btnSize + 26) ≤ aside.clientHeight`.
-- **Room exists**: Left 2-col combo panel hidden → sidebar collapses → lyrics viewer gets width. LVP-style `grid grid-cols-3` combo bar fills empty vertical space below tracks inside the aside.
-- **No room**: Left 2-col combo panel visible (always accessible). Bottom bar hidden (would scroll away).
+- **Adaptive combo relocation** *(past formula; the current one counts every combo row, see below)*: A `ResizeObserver` monitors the aside height. Computes whether `tracks × (btnSize + 6) + (btnSize + 26) ≤ aside.clientHeight`.
+- **Room exists**: Left combo panel *(past: always 2 columns)* hidden → sidebar collapses → lyrics viewer gets width. LVP-style `grid grid-cols-3` combo bar fills empty vertical space below tracks inside the aside.
+- **No room**: Left combo panel *(past: always 2 columns)* visible (always accessible). Bottom bar hidden (would scroll away).
 - **Formula rationale**: Uses `btnSize` (fixed button dimension) not elastic `trackHeight` — buttons have a minimum size regardless of elastic track expansion. `+6` per track = 2px padding-top + 1px border-bottom + 3px breathing room. `+26` for bar = 1px border-top + 24px p-1.5 + 1px safety.
 - **Combo buttons (2026-12-07):** the side panel uses one column when its height allows, more only when needed *(past: always 2 columns)*. The fit check counts every combo row below the tracks *(past: one row)*. In portrait, combos fill downwards in the same three rows as record, mute and voice, and the palette scrolls sideways if it is wider than the screen *(past: rows of 3, at most 8 combos)*. Minimum screen: 375 × 667 (iPhone SE).
-- **Combo bar cloned from LVP**: `displayTags.slice(0, 8)` + `+` button, `grid grid-cols-3`, `p-1.5 border-t`.
+- *(Past)* **Combo bar cloned from LVP** (now one shared `renderComboGrid`, with no limit of 8): `displayTags.slice(0, 8)` + `+` button, `grid grid-cols-3`, `p-1.5 border-t`.
 
 ### Toolbar Tier System (2026-05-15) — past, superseded by the UI Tidy layouts (2026-05-29)
 - `toolbarProposal: 1 | 2 | 3` from Zustand store controls head toolbar button visibility.
