@@ -19,7 +19,7 @@ npx vitest run src/audio/recording/buffer-core.test.ts   # single test file
 npx vitest run -t "test name"                            # single test by name
 ```
 
-- CI (`.github/workflows/ci.yml`, macOS, Node 20) runs `npm ci && npm run build && npm run test` on pushes/PRs to `main`.
+- CI (`.github/workflows/ci.yml`, Linux, Node 20; macOS until 2026-12-07) runs `npm ci && npm run build && npm run test` on pushes/PRs to `main`.
 - `tsconfig.json` only includes `src/` and **excludes `*.test.ts`**, so `npm run build` does not type-check tests or the `tests/` harnesses; vitest compiles tests separately.
 - Formatting (`.prettierrc.json`): 4-space indent, single quotes, trailing commas, semicolons.
 
