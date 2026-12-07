@@ -8,7 +8,7 @@ import { useToolbarContext } from '../hooks/useToolbarContext';
 import { useAdaptiveLabels } from '../hooks/useAdaptiveLabels';
 import { VoicingChooserModal } from './modals/VoicingChooserModal';
 
-export const TrackBar = ({ mode = 'mixer' as const, handlers }: { mode?: 'mixer' | 'lyrics'; handlers: any }) => {
+export const TrackBar = ({ mode = 'mixer' as const, keyboardOpen = false, handlers }: { mode?: 'mixer' | 'lyrics'; keyboardOpen?: boolean; handlers: any }) => {
   const tracks = useStore(s => s.tracks);
   const selectedTrackId = useStore(s => s.selectedTrackId);
   const activeTagId = useStore(s => s.activeTagId);
@@ -142,14 +142,16 @@ export const TrackBar = ({ mode = 'mixer' as const, handlers }: { mode?: 'mixer'
   const RECORD_PEEK = 8;
   const isPhonePalette = isBottomPalette && window.innerWidth < 500;
   const [paletteOpen, setPaletteOpen] = useState(false);
-  const hideRecordRow = isPhonePalette && !paletteOpen && !isRecording;
+  // Typing with an on-screen keyboard: only the voices, in one row above it.
+  const voicesOnly = isBottomPalette && keyboardOpen && !isRecording;
+  const hideRecordRow = isPhonePalette && !voicesOnly && !paletteOpen && !isRecording;
 
   // Swipe up opens the box, swipe down closes it. Capture handlers, because the
   // voice buttons stop propagation; a swipe must not also press the button it
   // started on. touch-action: pan-x leaves sideways scrolling to the browser.
   const paletteSwipeRef = useRef<{ id: number; x: number; y: number; swiped: boolean } | null>(null);
   const swallowClickRef = useRef(false);
-  const paletteSwipeHandlers = isPhonePalette ? {
+  const paletteSwipeHandlers = isPhonePalette && !voicesOnly ? {
     onPointerDownCapture: (e: React.PointerEvent) => {
       if (!e.isPrimary) return;
       swallowClickRef.current = false;
@@ -296,14 +298,18 @@ export const TrackBar = ({ mode = 'mixer' as const, handlers }: { mode?: 'mixer'
           data-voice-palette
           {...paletteSwipeHandlers}
           className={cn(
-            "fixed bottom-0 left-0 right-0 z-50 bg-zinc-900 border-t border-zinc-800 p-1.5 overflow-x-auto",
+            "fixed left-0 right-0 z-50 bg-zinc-900 border-t border-zinc-800 p-1.5 overflow-x-auto",
             isPhonePalette && "overflow-y-hidden transition-[height] duration-150"
           )}
-          style={isPhonePalette ? {
-            height: hideRecordRow ? 2 * btnSize + 2 * COMBO_GAP + 7 + RECORD_PEEK : 3 * btnSize + 2 * COMBO_GAP + 13,
-            touchAction: 'pan-x',
-            scrollbarWidth: 'none',
-          } : undefined}
+          style={{
+            bottom: 'var(--keyboard-inset)',
+            paddingBottom: 'calc(6px + var(--safe-bottom))',
+            ...(isPhonePalette ? {
+              height: `calc(${voicesOnly ? btnSize + 13 : hideRecordRow ? 2 * btnSize + 2 * COMBO_GAP + 7 + RECORD_PEEK : 3 * btnSize + 2 * COMBO_GAP + 13}px + var(--safe-bottom))`,
+              touchAction: 'pan-x',
+              scrollbarWidth: 'none',
+            } : {}),
+          }}
         >
           <div className="flex flex-row gap-3 w-max">
             <div className="flex flex-row gap-1.5 shrink-0">
@@ -322,6 +328,7 @@ export const TrackBar = ({ mode = 'mixer' as const, handlers }: { mode?: 'mixer'
                 >
                   {getTrackShortLabel(track, 3)}
                 </button>
+                {!voicesOnly && (<>
                 <button
                   style={btnBox}
                   onClick={() => {
@@ -356,10 +363,11 @@ export const TrackBar = ({ mode = 'mixer' as const, handlers }: { mode?: 'mixer'
                 >
                   <Mic className="w-4 h-4" />
                 </button>
+                </>)}
               </div>
             ))}
             </div>
-            {renderComboGrid(isPhonePalette ? 2 : 3)}
+            {renderComboGrid(voicesOnly ? 1 : isPhonePalette ? 2 : 3)}
           </div>
         </div>
       ) : (

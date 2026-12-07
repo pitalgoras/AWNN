@@ -4,6 +4,7 @@ import { mutative } from 'zustand-mutative';
 import localforage from 'localforage';
 import { audioBufferToWav } from '../audio/processing/audioBufferToWav';
 import type { VoiceTag } from '../lib/utils';
+import { createDecodeContext } from '../lib/audio/contextState';
 import { buildTagColorMap, collapseEmptyVoicings, moveVoicingsToWords } from '../lib/lyricsCore';
 
 export interface Phrase {
@@ -685,9 +686,9 @@ export const useStore = create<AppState>()(
                     url = URL.createObjectURL(p.blob);
                   }
                   const ad = p.audioData;
-                  if (!url && ad && typeof AudioContext !== 'undefined') {
+                  if (!url && ad && typeof OfflineAudioContext !== 'undefined') {
                     try {
-                      const ctx = new AudioContext();
+                      const ctx = createDecodeContext();
                       const f32 = new Float32Array(ad.buffer);
                       const buf = ctx.createBuffer(ad.channels, ad.length, ad.sampleRate);
                       for (let c = 0; c < ad.channels; c++) {
@@ -698,7 +699,6 @@ export const useStore = create<AppState>()(
                       }
                       const wavBlob = audioBufferToWav(buf);
                       url = URL.createObjectURL(wavBlob);
-                      ctx.close();
                     } catch { /* ignore */ }
                   }
                   return {

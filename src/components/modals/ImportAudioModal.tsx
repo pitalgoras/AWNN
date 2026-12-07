@@ -1,4 +1,5 @@
 import React, { useState, useEffect } from 'react';
+import { createDecodeContext } from '../../lib/audio/contextState';
 import { useStore } from '../../store/useStore';
 import { Upload } from 'lucide-react';
 import { autoMatchFileToTrack, decodeAudioFile, trackNameFromFile } from '../../audio/import/importUtils';
@@ -13,7 +14,6 @@ export const ImportAudioModal: React.FC<Props> = ({ show, onClose, files }) => {
   const addTrack = useStore(s => s.addTrack);
   const addPhrase = useStore(s => s.addPhrase);
   const currentTime = useStore(s => s.currentTime);
-  const audioContextRef = React.useRef<AudioContext | null>(null);
 
   const [mapping, setMapping] = useState<Map<number, string>>(new Map());
   const [importing, setImporting] = useState(false);
@@ -33,10 +33,7 @@ export const ImportAudioModal: React.FC<Props> = ({ show, onClose, files }) => {
   const nonMetroTracks = tracks;
 
   const runImport = async () => {
-    if (!audioContextRef.current) {
-      audioContextRef.current = new AudioContext();
-    }
-    const ctx = audioContextRef.current;
+    const ctx = createDecodeContext();
     setImporting(true);
 
     for (let i = 0; i < files.length; i++) {

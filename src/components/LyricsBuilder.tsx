@@ -15,6 +15,8 @@ interface Props {
   stopRecording: () => void;
   /** Toggles transport playback (from useAudioEngine). Used by "Type while listening". */
   playPause?: () => void;
+  /** An on-screen keyboard is covering part of the page. */
+  keyboardOpen?: boolean;
 }
 
 /** Pause in typing after which the new text is saved and gets its voice colour. */
@@ -29,7 +31,7 @@ const TAG_PREVIEW_OPTIONS: { value: TagPreviewMode; label: string }[] = [
   { value: 'full', label: 'Full' },
 ];
 
-export const LyricsBuilder: React.FC<Props> = ({ startRecording, stopRecording, playPause }) => {
+export const LyricsBuilder: React.FC<Props> = ({ startRecording, stopRecording, playPause, keyboardOpen = false }) => {
   const {
     lyricsText,
     setLyricsText,
@@ -218,6 +220,33 @@ export const LyricsBuilder: React.FC<Props> = ({ startRecording, stopRecording, 
 
   useLayoutEffect(() => { if (pendingVoice) placeHint(); }, [pendingVoice, placeHint]);
 
+  // With an on-screen keyboard, the browser does not know the voice palette covers
+  // the end of the lyrics: keep the line being typed above it.
+  const keepCaretVisible = useCallback(() => {
+    const container = containerRef.current;
+    const overlay = caretOverlayRef.current;
+    const el = editorRef.current;
+    if (!container || !overlay || !el || document.activeElement !== el) return;
+    const sel = window.getSelection();
+    const pos = sel?.focusNode && el.contains(sel.focusNode) ? getCharOffset(el, sel.focusNode, sel.focusOffset) : null;
+    if (pos === null) return;
+    const range = rangeAtCharOffset(el, pos);
+    const line = (range.startContainer instanceof Element ? range.startContainer : range.startContainer.parentElement)?.closest('[data-line]');
+    const caret = overlay.style.display !== 'none' ? overlay.getBoundingClientRect() : line?.getBoundingClientRect();
+    if (!caret) return;
+    const area = container.getBoundingClientRect();
+    const palette = document.querySelector('[data-voice-palette]')?.getBoundingClientRect().top ?? area.bottom;
+    const below = caret.bottom + 8 - Math.min(area.bottom, palette);
+    if (below > 0) container.scrollTop += below;
+    else if (caret.top < area.top) container.scrollTop -= area.top - caret.top + 8;
+  }, []);
+  useEffect(() => {
+    if (!keyboardOpen) return;
+    const timer = setTimeout(() => { updateCaretOverlay(); keepCaretVisible(); }, 200); // after the palette has shrunk
+    document.addEventListener('input', keepCaretVisible);
+    return () => { clearTimeout(timer); document.removeEventListener('input', keepCaretVisible); };
+  }, [keyboardOpen, keepCaretVisible, updateCaretOverlay]);
+
   // Track the caret on every selection change (mouse, touch and keyboard).
   useEffect(() => {
     const onSelectionChange = () => {
@@ -397,7 +426,30 @@ export const LyricsBuilder: React.FC<Props> = ({ startRecording, stopRecording, 
     else el.removeAttribute('inputmode');
   }, [pendingVoice, showRaw]);
 
+  // Safari focuses on the mouse events that follow a tap, whatever pointerdown does:
+  // keep the keyboard closed when a tap only places a voice, and open while tools
+  // and voices are pressed during typing.
+  const voiceTapRunningRef = useRef(false);
+  useEffect(() => {
+    const el = editorRef.current;
+    const onTouchEnd = (e: TouchEvent) => { if (voiceTapRunningRef.current && e.cancelable) e.preventDefault(); };
+    const onMouseDown = (e: MouseEvent) => {
+      const target = e.target as Element;
+      const onVoiceTap = voiceTapRunningRef.current && !!el?.contains(target);
+      const button = target.closest?.('button');
+      const onTool = editorFocusedRef.current && !!button?.closest('[data-voice-palette], [data-lyrics-toolbar], aside') && button.title !== 'Add a combined voice';
+      if (onVoiceTap || onTool) e.preventDefault();
+    };
+    el?.addEventListener('touchend', onTouchEnd, { passive: false });
+    document.addEventListener('mousedown', onMouseDown, true);
+    return () => {
+      el?.removeEventListener('touchend', onTouchEnd);
+      document.removeEventListener('mousedown', onMouseDown, true);
+    };
+  }, [showRaw]);
+
   const handleEditorPointerDown = (e: React.PointerEvent) => {
+    if (e.isPrimary) voiceTapRunningRef.current = !!useStore.getState().pendingVoice;
     if (!useStore.getState().pendingVoice || !e.isPrimary) return;
     // Placing a voice: don't move the cursor, select text or focus the editor.
     e.preventDefault();
@@ -648,7 +700,7 @@ export const LyricsBuilder: React.FC<Props> = ({ startRecording, stopRecording, 
     <div className="h-full flex flex-col overflow-hidden bg-zinc-950 text-zinc-200">
       {/* Outside the scroll container, so it stays visible while the lyrics scroll.
           Always one row: nothing in it may wrap or change its height. */}
-      <div className="relative z-50 flex items-center gap-1 sm:gap-1.5 p-1.5 border-b border-zinc-800 bg-zinc-900 shrink-0">
+      <div data-lyrics-toolbar className="relative z-50 flex items-center gap-1 sm:gap-1.5 p-1.5 border-b border-zinc-800 bg-zinc-900 shrink-0">
         {sectionTags.some(Boolean) && (
           <div ref={sectionMenuRef} className="relative shrink-0">
             <button

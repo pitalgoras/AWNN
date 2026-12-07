@@ -6,7 +6,7 @@ import { useStore } from '../store/useStore';
 import { RecordingEngine, RecordingConfig, RecordingCallbacks } from '../audio/recording/RecordingEngine';
 import { MetronomeEngine } from '../audio/metronome/MetronomeEngine';
 import { WelcomeBeep } from '../audio/calibration/WelcomeBeep';
-import { needsResume } from '../lib/audio/contextState';
+import { needsResume, resumeContext, keepContextAwake, requestAudioSession } from '../lib/audio/contextState';
 import { perfLogger } from '../utils/PerformanceLogger';
 
 // Override WaveSurfer.prototype.load to catch unhandled promise rejections globally
@@ -424,7 +424,9 @@ const {
       try {
         if (!audioContextRef.current || audioContextRef.current.state === 'closed') {
           // Create AudioContext if not exists or closed
+          requestAudioSession();
           audioContextRef.current = new (window.AudioContext || (window as (typeof window & { webkitAudioContext: typeof AudioContext })).webkitAudioContext)();
+          keepContextAwake(audioContextRef.current, () => useStore.getState().isPlaying);
         }
         // Create MetronomeEngine now that AudioContext is available
         if (!metronomeEngineRef.current && audioContextRef.current) {
@@ -1181,9 +1183,7 @@ const {
     if (!multitrackRef.current) return;
 
     // Resume AudioContext on user gesture
-    if (audioContextRef.current && needsResume(audioContextRef.current)) {
-      await audioContextRef.current.resume();
-    }
+    if (audioContextRef.current) await resumeContext(audioContextRef.current);
 
     if (useStore.getState().isRecording) {
       // Pause playback first so seek in stopRecording() doesn't corrupt metronome base times
@@ -1207,7 +1207,8 @@ const {
       // Start AudioWorklet early when going from stopped to playing
       if (!wasPlayingRef.current && newPlayingState) {
         console.log('playPause: transitioning from stopped to playing, initializing AudioWorklet early');
-        recordingEngineRef.current?.initializeForPlayback();
+        // Playback works without a microphone (e.g. permission refused).
+        recordingEngineRef.current?.initializeForPlayback().catch((err) => console.warn('Microphone not available for playback:', err));
       }
       
       // Stop AudioWorklet when going from playing to stopped

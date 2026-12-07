@@ -1,4 +1,5 @@
 import JSZip from 'jszip';
+import { createDecodeContext } from '../../lib/audio/contextState';
 import { audioBufferToWav } from '../processing/audioBufferToWav';
 
 export async function exportProject(state: any, fileName?: string): Promise<boolean> {
@@ -36,11 +37,10 @@ export async function exportProject(state: any, fileName?: string): Promise<bool
         let wavBlob: Blob;
         if (phrase.blob) {
           // Imported file: convert to WAV for consistent format in zip
-          const ctx = new AudioContext();
+          const ctx = createDecodeContext();
           const ab = await phrase.blob.arrayBuffer();
           const buf = await ctx.decodeAudioData(ab);
           wavBlob = audioBufferToWav(buf);
-          ctx.close();
         } else if (phrase.audioBuffer) {
           wavBlob = audioBufferToWav(phrase.audioBuffer);
         } else continue;
@@ -67,7 +67,7 @@ export async function exportProject(state: any, fileName?: string): Promise<bool
     }
 
     zip.file('metadata.json', JSON.stringify(meta));
-    const blob = await zip.generateAsync({ type: 'blob', compression: 'DEFLATE' });
+    const blob = await zip.generateAsync({ type: 'blob', compression: 'DEFLATE', mimeType: 'application/octet-stream' });
     const url = URL.createObjectURL(blob);
 
     const base = fileName
@@ -79,7 +79,8 @@ export async function exportProject(state: any, fileName?: string): Promise<bool
     document.body.appendChild(a);
     a.click();
     document.body.removeChild(a);
-    URL.revokeObjectURL(url);
+    // iOS asks for confirmation before downloading: the link must outlive the tap.
+    setTimeout(() => URL.revokeObjectURL(url), 60_000);
 
     return true;
   } catch (err) {

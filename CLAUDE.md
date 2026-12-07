@@ -57,6 +57,7 @@ npx vitest run -t "test name"                            # single test by name
 Design/spec docs live in `docs/`: `SPECS.md`, `FEATURES.md`, `AUDIO_LOGIC_SPECS.md`, `RECORDING_LOGIC.md` (current recording flow), `SINGLE_CLOCK_MIGRATION.md` (planned), `CALIBRATION_TEST.md`, `devhistory.md` (chronological decisions).
 - Superseded designs and past defaults (MediaRecorder, `frameOffset`, `HW_COMP_MS = 171`, `headLength` 1.0 s, Base64 `.awnn`, inch breakpoints, …) are collected in `docs/ARCHITECTURE_HISTORY.md`. When the docs change behaviour, keep the old version as a *(Past: …)* note or move it there rather than deleting it.
 - `ADAPTIVE_UI_CRITERIA.md` — layout criteria for toolbars and palettes: the first section is in force, the rest is mostly history.
+- `IOS_COMPATIBILITY.md` — iOS/WebKit fixes, what is verified, and the device checklist.
 - `LYRICS_VOICING_WORKFLOW.md` — lyrics voicing UX (one-use voice buttons, start panel, undo, eraser); time anchoring is deferred there.
 - `AUDIO_ENGINE_WORKLET_MIGRATION.md`, `CHANGELOG_AUDIO_ENGINE.md` and `REFACTORING_LOG.md` are historical. Overlap Solver / Focus Mode / Crossfade Editor are specified but not implemented.
 

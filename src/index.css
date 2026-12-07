@@ -1,5 +1,31 @@
 @import "tailwindcss";
 
+/* Visible area (see useOnScreenKeyboard) and the iPhone's home-indicator strip */
+:root {
+  --app-height: 100dvh; /* past: 100vh, which extends under Safari's bars */
+  --keyboard-inset: 0px;
+  --safe-bottom: env(safe-area-inset-bottom, 0px);
+}
+:root[data-keyboard] {
+  --safe-bottom: 0px;
+}
+
+/* No double-tap zoom on controls, and no text selection or callout on long-press */
+button {
+  touch-action: manipulation;
+  -webkit-user-select: none;
+  user-select: none;
+  -webkit-touch-callout: none;
+}
+
+/* iOS only: focusing a field with text under 16px zooms the whole page in */
+@supports (-webkit-touch-callout: none) {
+  input[class*="text-xs"], input[class*="text-sm"], input[class*="text-[9px]"], input[class*="text-[10px]"], input[class*="text-[11px]"],
+  textarea, select {
+    font-size: 16px !important;
+  }
+}
+
 .timeline-container {
   touch-action: manipulation;
 }

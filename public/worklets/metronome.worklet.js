@@ -22,12 +22,12 @@ class MetronomeWorklet extends AudioWorkletProcessor {
       const { type, ...data } = e.data;
       switch (type) {
         case 'CONFIGURE':
+          this.sampleRate = data.sampleRate || this.sampleRate; // before it is used below
           this.framesPerBeat = Math.round(this.sampleRate * 60 / data.bpm);
           this.nextBeatFrame = currentFrame;
           this.beatsPerBar = data.beatsPerBar || 4;
           this.beatIndex = 0;
           this.beatCount = 0;
-          this.sampleRate = data.sampleRate || this.sampleRate;
           this.enabled = data.enabled !== false;
           this.currentClick = null;
           this.currentClickOffset = 0;

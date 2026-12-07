@@ -3,7 +3,7 @@ export function trackNameFromFile(file: File): string {
   return base.charAt(0).toUpperCase() + base.slice(1);
 }
 
-export function decodeAudioFile(file: File, audioContext: AudioContext): Promise<AudioBuffer> {
+export function decodeAudioFile(file: File, audioContext: BaseAudioContext): Promise<AudioBuffer> {
   return file.arrayBuffer().then(buf => audioContext.decodeAudioData(buf));
 }
 
