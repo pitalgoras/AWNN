@@ -869,19 +869,17 @@ export default function App() {
       {/* Combined Header & Transport */}
       <header className={cn(
         "border-b border-zinc-800 bg-zinc-900/90 flex shrink-0 z-50 w-full",
-        isSmallPortrait ? (isWidePortrait || appMode === 'lyrics' ? "flex-col" : "flex-col min-h-32") : "min-h-10 sm:min-h-12 items-center px-1.5"
+        isSmallPortrait ? "flex-col" : "min-h-10 sm:min-h-12 items-center px-1.5"
       )}>
         {isSmallPortrait ? (
-          (isWidePortrait || appMode === 'lyrics') ? (
-            /* Wide Portrait: 2-row Layout */
+            /* Portrait: 2-row layout at every width and in both modes. (Past: Multitrack
+               below 500px used a separate 3-row layout.) */
             <div className="flex-1 flex flex-col px-1.5 py-1 gap-1">
               {/* Row 1: left items | transport | right items */}
               <div className="flex items-stretch gap-1 flex-1">
-                <div className="flex items-center justify-between flex-[5]">
-                  <div className="flex items-center gap-1">
-                    {showTier(1) && renderMenuBtn()}
-                    {showTier(1) && isWidePortrait && <h1 className="font-semibold text-xs tracking-wide shrink-0">AWNN</h1>}
-                  </div>
+                <div className="flex items-center gap-1 flex-[5]">
+                  {showTier(1) && renderMenuBtn()}
+                  {showTier(1) && isWidePortrait && <h1 className="font-semibold text-xs tracking-wide shrink-0 mr-1">AWNN</h1>}
                   {showTier(1) && renderAppModeBtn()}
                 </div>
                 <div className="flex-[5] flex items-center justify-center">
@@ -912,51 +910,6 @@ export default function App() {
                 </div>
               </div>
             </div>
-          ) : (
-            /* Small Portrait: 3-Column Layout */
-            <div className="flex-1 flex items-stretch">
-              {/* Left Column: Menu+AppMode | Pre-Roll | Metronome+BPM/Sig */}
-            <div className="flex flex-col justify-between py-1 px-1.5 gap-0.5">
-              <div className="flex items-center justify-between">
-                {showTier(1) && renderMenuBtn()}
-                {showTier(1) && renderAppModeBtn()}
-              </div>
-              <div className="flex items-center">
-                {showTier(1) && renderPreRollBtn()}
-              </div>
-              <div className="flex items-center justify-between">
-                {showTier(1) && renderMetronomeBtn()}
-                {showTier(1) && renderBpmSig()}
-              </div>
-            </div>
-
-            {/* Center Column: Transport */}
-            <div className="flex-1 flex flex-col items-center px-1">
-              <div className="flex-1 flex items-center justify-center">
-                <div className="flex items-center gap-1">
-                  {renderTransport()}
-                </div>
-              </div>
-              {showTier(2) && renderTimeDisplay()}
-            </div>
-
-            {/* Right Column: Cues+FS top, Locks bottom */}
-            <div className="flex flex-col justify-between py-1 px-1.5 gap-0.5">
-              <div className="flex items-center justify-between">
-                {showTier(2) && renderCuesBtn()}
-                {showTier(2) && renderFullscreenBtn()}
-              </div>
-              <div className="flex items-center justify-between">
-                {showTier(2) && appMode === 'mixer' && (
-                  <>
-                    {renderMoveLockBtn()}
-                    {renderEnvLockBtn()}
-                  </>
-                )}
-              </div>
-            </div>
-          </div>
-          )
         ) : (
           /* Normal Layout (landscape/medium/large) */
           <>

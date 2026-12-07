@@ -136,6 +136,8 @@ The header switches to a vertical flex layout with 3 horizontal sections (rows) 
 - Locks (Move Lock, Envelope Lock, mixer mode only)
 
 ### Wide Portrait (>=500px CSS width, orientation portrait)
+*(2026-12-07: this 2-row layout is now used at every portrait width below 768px, in both modes; the app name shows from 500px. The Narrow Portrait layout is past. The Lyrics/Multitrack button sits right next to the menu button or app name.)*
+
 A responsive 2-row layout activates. No `min-h` constraint — height determined by content (~64–72px). Each row is an `flex items-stretch` container with 3 columns using proportional flex ratios (`flex-[5] flex-[5] flex-[3]`) for elastic spacing:
 
 **Row 1:** `| AWNN+Menu, AppMode (flex-[5], justify-between) | Transport (flex-[5], justify-center) | Cues, FS (flex-[3], justify-end) |`

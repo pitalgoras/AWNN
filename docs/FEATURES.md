@@ -177,7 +177,8 @@ This document tracks the features discussed, planned, implemented, and discarded
   - `allowOverwrite: true` on blob PUT to fix 409 conflicts
 - [x] **UI Tidy — Responsive Portrait Toolbar (2026-05-29):**
   - Centralized `toolbarBtn()` helper replacing all scattered `getBtnClass` patterns.
-  - Portrait 3-column layout: left (Menu+AppMode, Pre-Roll, Metronome+BPM/Sig), center (transport + TimeDisplay), right (Cues+FS, Locks). Padding reduced (`px-4→px-1`, `gap-2→gap-1`).
+  - **Portrait top bar (2026-12-07):** two rows at every portrait width below 768px, in both modes; the Lyrics/Multitrack button sits right next to the menu button or app name. *(Past, 2026-05-29: Multitrack below 500px used the 3-row layout described next, and the button was pushed to the right edge of its column.)*
+  - *(Past)* Portrait 3-column layout: left (Menu+AppMode, Pre-Roll, Metronome+BPM/Sig), center (transport + TimeDisplay), right (Cues+FS, Locks). Padding reduced (`px-4→px-1`, `gap-2→gap-1`).
   - Responsive 2-row layout at >=500px: switches to 2×3 column grid — top row has side items + transport, bottom row has Metro+BPM+PreRoll + TimeDisplay + Locks.
   - BPM label+value on same line, time signature centered below.
   - Pre-Roll sentence-case labels (`None`, `Always`, `Only Rec`), no `min-w`, no `uppercase`.
