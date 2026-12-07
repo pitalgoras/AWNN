@@ -134,6 +134,58 @@ export const TrackBar = ({ mode = 'mixer' as const, handlers }: { mode?: 'mixer'
   const tracksFit = asideHeight > 0 && nonMetronomeTracks * (btnSize + 6) + comboBarHeight <= asideHeight;
   const comboPanelRows = asideHeight === 0 ? comboCount : Math.max(1, Math.min(comboCount, Math.floor((asideHeight - 16 + COMBO_GAP) / (btnSize + COMBO_GAP)))); // p-1.5 + mt-1
 
+  // Phones in portrait: the box shows two rows (voice, mute) to leave room for the
+  // lyrics, and grows to three to show the record buttons. The voice row is the
+  // label for the buttons under it, so it is never hidden. While recording, the box
+  // is always open, so the stop button is never hidden either.
+  // (useToolbarContext re-renders on resize, so innerWidth is current.)
+  const RECORD_PEEK = 8;
+  const isPhonePalette = isBottomPalette && window.innerWidth < 500;
+  const [paletteOpen, setPaletteOpen] = useState(false);
+  const hideRecordRow = isPhonePalette && !paletteOpen && !isRecording;
+
+  // Swipe up opens the box, swipe down closes it. Capture handlers, because the
+  // voice buttons stop propagation; a swipe must not also press the button it
+  // started on. touch-action: pan-x leaves sideways scrolling to the browser.
+  const paletteSwipeRef = useRef<{ id: number; x: number; y: number; swiped: boolean } | null>(null);
+  const swallowClickRef = useRef(false);
+  const paletteSwipeHandlers = isPhonePalette ? {
+    onPointerDownCapture: (e: React.PointerEvent) => {
+      if (!e.isPrimary) return;
+      swallowClickRef.current = false;
+      paletteSwipeRef.current = { id: e.pointerId, x: e.clientX, y: e.clientY, swiped: false };
+    },
+    onPointerMoveCapture: (e: React.PointerEvent) => {
+      const s = paletteSwipeRef.current;
+      if (!s || s.id !== e.pointerId || s.swiped) return;
+      const dy = e.clientY - s.y;
+      if (Math.abs(dy) < 16 || Math.abs(dy) < Math.abs(e.clientX - s.x)) return;
+      s.swiped = true;
+      swallowClickRef.current = true;
+      voicePressRef.current = null;
+      setPaletteOpen(dy < 0);
+    },
+    onPointerUpCapture: () => { paletteSwipeRef.current = null; },
+    onPointerCancelCapture: () => { paletteSwipeRef.current = null; voicePressRef.current = null; },
+    onClickCapture: (e: React.MouseEvent) => {
+      if (!swallowClickRef.current) return;
+      swallowClickRef.current = false;
+      e.preventDefault();
+      e.stopPropagation();
+    },
+  } : {};
+
+  // Going back to the lyrics closes the box.
+  useEffect(() => {
+    if (!paletteOpen) return;
+    const onDown = (e: PointerEvent) => { if (getEditorRef()?.contains(e.target as Node)) setPaletteOpen(false); };
+    document.addEventListener('pointerdown', onDown, true);
+    return () => document.removeEventListener('pointerdown', onDown, true);
+  }, [paletteOpen]);
+
+  // Recording in lyrics mode does not select the track, so remember which one it is.
+  const [paletteRecordId, setPaletteRecordId] = useState<string | null>(null);
+
   // Exact size, so voices, record, mute and combos line up.
   const btnBox: React.CSSProperties = { width: btnSize, height: btnSize, minHeight: btnSize, flexShrink: 0 };
 
@@ -237,25 +289,38 @@ export const TrackBar = ({ mode = 'mixer' as const, handlers }: { mode?: 'mixer'
   return (
     <>
       {isBottomPalette ? (
-        /* Three rows: record, mute, voice; combos continue in the same rows.
-           Fits 375 px (iPhone SE) with 5 tracks and 8 combos; scrolls sideways beyond that. */
-        <div data-voice-palette className="fixed bottom-0 left-0 right-0 z-50 bg-zinc-900 border-t border-zinc-800 p-1.5 overflow-x-auto">
+        /* Rows: voice, mute, record (same order as in landscape); combos share the rows.
+           On phones the record row shows when the box is open: swipe up, or tap its red
+           edge. Scrolls sideways if wider than the screen. */
+        <div
+          data-voice-palette
+          {...paletteSwipeHandlers}
+          className={cn(
+            "fixed bottom-0 left-0 right-0 z-50 bg-zinc-900 border-t border-zinc-800 p-1.5 overflow-x-auto",
+            isPhonePalette && "overflow-y-hidden transition-[height] duration-150"
+          )}
+          style={isPhonePalette ? {
+            height: hideRecordRow ? 2 * btnSize + 2 * COMBO_GAP + 7 + RECORD_PEEK : 3 * btnSize + 2 * COMBO_GAP + 13,
+            touchAction: 'pan-x',
+            scrollbarWidth: 'none',
+          } : undefined}
+        >
           <div className="flex flex-row gap-3 w-max">
             <div className="flex flex-row gap-1.5 shrink-0">
               {(tracks || []).filter(t => t.id !== 'metronome').map(track => (
               <div key={track.id} className="flex flex-col items-center gap-1 shrink-0">
                 <button
-                  style={btnBox}
-                  onClick={() => handleRecord(track.id)}
+                  onPointerDown={(e) => handleVoicePointerDown(e, `[${getTrackTagLabel(track)}]`)}
+                  onPointerUp={(e) => handleVoicePointerUp(e, `[${getTrackTagLabel(track)}]`)}
+                  onPointerLeave={handleVoicePointerLeave}
                   className={cn(
-                    "rounded flex items-center justify-center transition-colors",
+                    "rounded font-bold transition-all select-none",
                     getToolbarBtnClass(true),
-                    isRecording && selectedTrackId === track.id
-                      ? "bg-red-500 text-white animate-pulse"
-                      : "bg-zinc-800 text-red-400 hover:bg-zinc-700"
+                    tagStateClass(`[${getTrackTagLabel(track)}]`)
                   )}
+                  style={{ ...btnBox, backgroundColor: track.color, color: getContrastColor(track.color) }}
                 >
-                  <Mic className="w-4 h-4" />
+                  {getTrackShortLabel(track, 3)}
                 </button>
                 <button
                   style={btnBox}
@@ -272,22 +337,29 @@ export const TrackBar = ({ mode = 'mixer' as const, handlers }: { mode?: 'mixer'
                   M
                 </button>
                 <button
-                  onPointerDown={(e) => handleVoicePointerDown(e, `[${getTrackTagLabel(track)}]`)}
-                  onPointerUp={(e) => handleVoicePointerUp(e, `[${getTrackTagLabel(track)}]`)}
-                  onPointerLeave={handleVoicePointerLeave}
+                  onClick={() => {
+                    // Only the edge is visible: open the box, never start a recording.
+                    if (hideRecordRow) { setPaletteOpen(true); return; }
+                    if (!isRecording) setPaletteRecordId(track.id);
+                    handleRecord(track.id);
+                  }}
                   className={cn(
-                    "rounded font-bold transition-all select-none",
+                    "rounded flex items-center justify-center transition-colors",
                     getToolbarBtnClass(true),
-                    tagStateClass(`[${getTrackTagLabel(track)}]`)
+                    isRecording && paletteRecordId === track.id
+                      ? "bg-red-500 text-white animate-pulse"
+                      : "bg-zinc-800 text-red-400 hover:bg-zinc-700"
                   )}
-                  style={{ ...btnBox, backgroundColor: track.color, color: getContrastColor(track.color) }}
+                  tabIndex={hideRecordRow ? -1 : undefined} // focusing it would scroll the labels away
+                  style={{ ...btnBox, ...(hideRecordRow ? { boxShadow: 'inset 0 3px 0 #ef4444' } : {}) }}
+                  title={`Record ${track.name}`}
                 >
-                  {getTrackShortLabel(track, 3)}
+                  <Mic className="w-4 h-4" />
                 </button>
               </div>
             ))}
             </div>
-            {renderComboGrid(3)}
+            {renderComboGrid(isPhonePalette ? 2 : 3)}
           </div>
         </div>
       ) : (

@@ -160,6 +160,7 @@ Current criteria: `ADAPTIVE_UI_CRITERIA.md` and `LYRICS_VOICING_WORKFLOW.md`. Re
 | Waiting-voice hint | In the toolbar, could add a row | 2026-12-07 | Floats over the lyrics |
 | Combo side panel, landscape | Always 2 columns | 2026-12-07 | As few columns as the height allows |
 | Combos, portrait | Rows of 3, at most 8 | 2026-12-07 | Three rows aligned with record, mute, voice; scrolls sideways |
+| Portrait palette rows | Record, mute, voice, always visible | 2026-12-07 | Voice, mute, record; on phones the box grows from two rows to three to show record |
 | Section headers in the editor | Locked block, limited characters | 2026-12-07 | Editable text, any `[text]` |
 | Empty lines in the editor | Empty element, skipped by the cursor | 2026-12-07 | Placeholder `<br data-raw="">` |
 | Saving typed text | On blur, on `]`, or on a voicing | 2026-12-07 | Also after a 400 ms pause |

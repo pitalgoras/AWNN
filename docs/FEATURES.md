@@ -79,6 +79,7 @@ This document tracks the features discussed, planned, implemented, and discarded
 - [x] **Lyrics Toolbar (2026-12-07):**
   - Pinned above the lyrics, always one row: Section menu, eraser, undo, redo | view, RAW, auto-sync. Buttons match the voice buttons (36/44/52 px). *(Past: scrolled away with the text, about 24 px buttons, one button per section, wrapped onto two rows on phones.)*
   - The waiting-voice hint floats over the lyrics and stays away from the cursor. Taps pass through it; its X or Esc cancels.
+- [x] **Portrait Voice Palette — Hidden Record Row (2026-12-07):** rows are voice, mute, record *(past: record, mute, voice)*. On phones (< 500 px wide) the box shows voice and mute, and grows to three rows to show record: swipe up or tap its red edge; swipe down or tap the lyrics to close. The voice labels always stay visible. The box stays open while recording, with the recording track's button in red *(past: none turned red in lyrics mode)*. Details: `ADAPTIVE_UI_CRITERIA.md`.
 - [x] **Lyrics Editor Cursor & Typing Fixes (2026-12-07):**
   - The cursor stops on empty lines. *(Past: it skipped them.)*
   - Typed text takes its voice's colour after a 400 ms pause. *(Past: on blur or the next voicing.)*

@@ -20,8 +20,18 @@ These take precedence over the older sections below, which are kept as history.
 6. **Rarely used controls go one tap deeper** instead of taking space. Example: section tags in a menu.
 7. **Top bar in portrait (< 768 px):** two rows, in both modes. The Lyrics/Multitrack button is always next to
    the menu button or app name, in the same place in both modes.
-8. **Combo voices:** as few columns as the height allows in the landscape side panel; in portrait, the same three
-   rows as record, mute and voice, scrolling sideways if too wide.
+8. **Combo voices:** as few columns as the height allows in the landscape side panel; in portrait, the same
+   rows as the track buttons, scrolling sideways if too wide.
+9. **Portrait voice palette:** rows are voice, mute, record, the same order as left to right in landscape.
+   *(Past: record, mute, voice.)* This puts the voices closest to the lyrics.
+   On phones (< 500 px wide) the box shows voice and mute, and **grows to three rows** to show record: swipe up in
+   the box or tap its red edge (that tap never starts a recording). Swipe down or tap the lyrics to close it.
+   **The voice buttons are the labels of the mute and record buttons, so they are never hidden.** Combos stay in the
+   same two rows, open or closed. While recording, the box is always open, so the stop button is never hidden.
+   *(Past: three rows always. Rejected: scrolling a two-row box, which hid the labels. Considered
+   and dropped: two-finger scroll, which clashes with pinch-zoom, and a long-press on "+", which nobody would find.)*
+10. **Nothing stays covered:** the lyrics end with enough empty space to scroll the last line above the palette.
+    *(Past: the last lines stayed behind it.)*
 
 **Open, not decided or not implemented**
 - **On-screen keyboard layout** (all devices with one): hide the second top-bar row and the record and mute

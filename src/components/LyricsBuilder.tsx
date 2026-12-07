@@ -77,6 +77,9 @@ export const LyricsBuilder: React.FC<Props> = ({ startRecording, stopRecording, 
   // Toolbar buttons: same size as the voice and combo buttons in TrackBar.
   const toolBtnSize = screenSize === 'small' ? smallBtnSize : screenSize === 'medium' ? mediumBtnSize : largeBtnSize;
   const btnIconSize = Math.round(toolBtnSize * 0.45);
+  // Phone portrait: the voice palette covers the bottom of the lyrics. Leave its
+  // full height (3 rows) free at the end, so the last lines can scroll above it.
+  const endSpace: React.CSSProperties = isPortrait && screenSize === 'small' ? { paddingBottom: 3 * toolBtnSize + 45 } : {};
   const toolBtnBox: React.CSSProperties = { width: toolBtnSize, height: toolBtnSize };
   const toolBtnClass = 'flex items-center justify-center shrink-0 rounded transition-colors';
 
@@ -843,7 +846,7 @@ export const LyricsBuilder: React.FC<Props> = ({ startRecording, stopRecording, 
           )}
 
           {showRaw ? (
-            <pre className="w-full font-mono text-[11px] leading-relaxed p-6 whitespace-pre-wrap break-all text-zinc-400 outline-none select-text" style={{ minHeight: `${Math.max(duration * PIXELS_PER_SECOND, 200)}px` }}>
+            <pre className="w-full font-mono text-[11px] leading-relaxed p-6 whitespace-pre-wrap break-all text-zinc-400 outline-none select-text" style={{ ...endSpace, minHeight: `${Math.max(duration * PIXELS_PER_SECOND, 200)}px` }}>
               {lyricsText || '(empty)'}
             </pre>
           ) : (
@@ -855,7 +858,7 @@ export const LyricsBuilder: React.FC<Props> = ({ startRecording, stopRecording, 
               "w-full font-serif outline-none cursor-text select-text whitespace-pre-wrap p-6",
               lyricsViewMode === 'scaled' ? "h-full" : ""
             )}
-            style={{ caretColor: 'transparent', ...(lyricsViewMode === 'scaled' ? { minHeight: `${duration * PIXELS_PER_SECOND}px` } : {}) }}
+            style={{ caretColor: 'transparent', ...endSpace, ...(lyricsViewMode === 'scaled' ? { minHeight: `${duration * PIXELS_PER_SECOND}px` } : {}) }}
             onPointerDown={handleEditorPointerDown}
             onPointerUp={handleEditorPointerUp}
             onPointerCancel={() => { voiceTapRef.current = null; }}
