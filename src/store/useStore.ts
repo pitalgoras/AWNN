@@ -4,7 +4,7 @@ import { mutative } from 'zustand-mutative';
 import localforage from 'localforage';
 import { audioBufferToWav } from '../audio/processing/audioBufferToWav';
 import type { VoiceTag } from '../lib/utils';
-import { buildTagColorMap, collapseEmptyVoicings } from '../lib/lyricsCore';
+import { buildTagColorMap, collapseEmptyVoicings, moveVoicingsToWords } from '../lib/lyricsCore';
 
 export interface Phrase {
   id: string;
@@ -211,7 +211,8 @@ interface AppState {
   setLargeBtnSize: (size: number) => void;
   
   setAppMode: (mode: 'mixer' | 'lyrics') => void;
-  setLyricsText: (text: string) => void;
+  /** `caret`: pass while the user is typing, so a tag on that line is not moved yet. */
+  setLyricsText: (text: string, caret?: number) => void;
   setLyricsSegments: (segments: VoicingSegment[]) => void;
   setLyricsViewMode: (mode: 'fixed' | 'scaled') => void;
   setActiveTagId: (tagId: string) => void;
@@ -367,8 +368,12 @@ export const useStore = create<AppState>()(
         setAppMode: (mode) => set({ appMode: mode }),
         // Enforce: a voicing never changes without at least one word (last voicing wins).
         // Every change is recorded for undo (one step per call; typing is one step per editing session).
-        setLyricsText: (text) => set((state) => {
-          const next = collapseEmptyVoicings(text, buildTagColorMap(state.customTags));
+        setLyricsText: (text, caret) => set((state) => {
+          const map = buildTagColorMap(state.customTags);
+          const collapsed = collapseEmptyVoicings(text, map);
+          // Collapsing removes text: keep the caret at the same distance from the end.
+          const c = caret === undefined ? undefined : Math.max(0, caret + collapsed.length - text.length);
+          const next = moveVoicingsToWords(collapsed, map, c);
           if (next === state.lyricsText) return;
           state.lyricsUndo.push(state.lyricsText);
           if (state.lyricsUndo.length > LYRICS_HISTORY_LIMIT) state.lyricsUndo.shift();

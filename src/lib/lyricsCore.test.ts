@@ -1,5 +1,5 @@
 import { describe, it, expect } from 'vitest';
-import { parseLyrics, expandCaretToWord, applyTagToSelection, buildTagColorMap, collapseEmptyVoicings, cleanupLyrics, fillVoiceFrom, brushVoice, eraseVoiceChange, dropRedundantVoicings, findNextWord, expandRangeToWords, voiceAt, insertVoiceAt } from './lyricsCore';
+import { parseLyrics, expandCaretToWord, applyTagToSelection, buildTagColorMap, collapseEmptyVoicings, moveVoicingsToWords, cleanupLyrics, fillVoiceFrom, brushVoice, eraseVoiceChange, dropRedundantVoicings, findNextWord, expandRangeToWords, voiceAt, insertVoiceAt } from './lyricsCore';
 
 const word = (raw: string, pos: number) => {
   const { start, end } = expandCaretToWord(raw, pos);
@@ -265,5 +265,42 @@ describe('non-breaking spaces (typed by contenteditable)', () => {
     const map = buildTagColorMap([]);
     const [line] = parseLyrics('[S]\u00a0z', map);
     expect(line.elements.map(e => e.type)).toEqual(['voice-tag', 'space', 'word']);
+  });
+});
+
+describe('moveVoicingsToWords', () => {
+  const map = buildTagColorMap([]);
+  const move = (raw: string, caret?: number) => moveVoicingsToWords(raw, map, caret);
+
+  it('moves a tag past empty lines to the first word', () => {
+    expect(move('[S]\n\nHello')).toBe('\n\n[S] Hello');
+    expect(move('[S] \nHello')).toBe('\n[S] Hello');
+  });
+
+  it('moves a tag at the end of a line, leaving no trailing space', () => {
+    expect(move('[S] one [A] \n\ntwo')).toBe('[S] one\n\n[A] two');
+  });
+
+  it('passes section headers and time tags', () => {
+    expect(move('[S]\n[Chorus]\n[T:1.50] Hello')).toBe('\n[Chorus]\n[T:1.50] [S] Hello');
+  });
+
+  it('moves several tags independently', () => {
+    expect(move('[S]\none\n[A]\n\ntwo')).toBe('\n[S] one\n\n\n[A] two');
+  });
+
+  it('leaves correct and trailing tags alone', () => {
+    for (const t of ['\n\n[S] Hello', '[S] [T:1.50] Hello', 'one\n[S]\n', '[Chorus]\n\nHello']) expect(move(t)).toBe(t);
+  });
+
+  it('keeps a tag on the line being typed, moves it once the caret leaves', () => {
+    expect(move('one\n[S]\ntwo', 7)).toBe('one\n[S]\ntwo');
+    expect(move('one\n[S]\ntwo', 8)).toBe('one\n\n[S] two');
+    expect(move('[S] \nHello', 5)).toBe('\n[S] Hello');
+  });
+
+  it('is stable when applied twice', () => {
+    const once = move('[S]\n\none [A]\n\ntwo');
+    expect(move(once)).toBe(once);
   });
 });

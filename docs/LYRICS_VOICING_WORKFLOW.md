@@ -51,8 +51,8 @@ painted word.)*
 
 - **Eraser** (header): with a selection, removes the voice changes inside it; otherwise waits like a
   voice — tap a word or chip to remove the voice change governing it; the previous voice continues.
-- **Undo / redo** (header buttons, Ctrl+Z / Ctrl+Shift+Z / Ctrl+Y). One step per change; a typing
-  session is one step. While there is uncommitted typing, the browser's own undo handles it.
+- **Undo / redo** (header buttons, Ctrl+Z / Ctrl+Shift+Z / Ctrl+Y). One step per change; typing
+  is one step per pause *(past: per typing session)*. While there is uncommitted typing, the browser's own undo handles it.
 - **Flash:** after a voicing change, the words whose voice changed flash briefly.
 - **Voice bar:** a coloured bar on each line's left edge shows its voice(s), split when a line changes
   voice.
@@ -61,6 +61,8 @@ painted word.)*
 ## 5. Editor details
 
 - Typed tags take effect as soon as `]` is typed (not on blur).
+- Typed text takes the colour of its voice after a short pause in typing (400 ms). *(Past: only on
+  blur or when another voice was applied.)*
 - Paste inside the editor is plain text, cleaned like the start panel.
 - Non-breaking spaces typed by the browser are stored as plain spaces. *(Past: the parser dropped them,
   so a re-render glued words: `[S] z` → `[S]z`.)*

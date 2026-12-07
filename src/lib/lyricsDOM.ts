@@ -210,6 +210,22 @@ function serializeNode(node: Node): string {
   return text;
 }
 
+/**
+ * Remove the filler <br> browsers keep at the end of a line (new empty lines,
+ * trailing spaces), which would otherwise serialize as an extra newline. Call
+ * only right before a re-render.
+ */
+export function dropFillerBreaks(root: HTMLElement): void {
+  for (const line of Array.from(root.children)) {
+    if (line.tagName !== 'DIV') continue;
+    let last: Node | null = line.lastChild;
+    while (last instanceof HTMLElement && last.tagName !== 'BR' && !last.hasAttribute('data-raw')) last = last.lastChild;
+    if (last instanceof HTMLElement && last.tagName === 'BR') last.remove();
+    // Lines created by the browser must survive serialization when empty.
+    if (!line.hasAttribute('data-line')) line.setAttribute('data-line', '');
+  }
+}
+
 export function serializeEditor(root: HTMLElement): string {
   let text = '';
   let first = true;
@@ -405,13 +421,19 @@ export type VoiceHit =
  * caret rule: inside/touching a word → that word, else the next word on the line.
  */
 export function hitTestVoiceTap(root: HTMLElement, x: number, y: number): VoiceHit | null {
+  // Offsets are measured in the live DOM: data-start/data-end date from the last
+  // render and are wrong once something has been typed. (Past: they were used
+  // directly, so a voice placed right after typing landed in the wrong place.)
   const el = document.elementFromPoint(x, y);
   if (el && root.contains(el)) {
     const tagged = el.closest('[data-start]');
     if (tagged instanceof HTMLElement && root.contains(tagged)) {
-      const start = Number(tagged.getAttribute('data-start'));
-      const end = Number(tagged.getAttribute('data-end'));
-      if (tagged.hasAttribute('data-word')) return { kind: 'word', start, end };
+      const parent = tagged.parentNode!;
+      const start = getCharOffset(root, parent, Array.prototype.indexOf.call(parent.childNodes, tagged));
+      const end = start + (tagged.getAttribute('data-raw') ?? serializeNode(tagged)).length;
+      // A word span that was typed in may hold several words: use the caret rule.
+      const edited = end - start !== Number(tagged.getAttribute('data-end')) - Number(tagged.getAttribute('data-start'));
+      if (tagged.hasAttribute('data-word') && !edited) return { kind: 'word', start, end };
       if (tagged.classList.contains('section-tag')) return { kind: 'section', start, end };
       if (tagged.hasAttribute('data-voice-tag')) return { kind: 'voice-tag', start, end };
     }

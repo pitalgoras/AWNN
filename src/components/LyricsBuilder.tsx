@@ -2,7 +2,7 @@ import React, { useState, useMemo, useRef, useEffect, useCallback } from 'react'
 import { useStore } from '../store/useStore';
 import { cn, getTagLongLabel } from '../lib/utils';
 import { buildTagColorMap, parseLyrics, cleanupLyrics, postProcessSpaceColors, fillVoiceFrom, eraseVoiceChange, findNextWord, insertVoiceAt, expandRangeToWords, removeTagsInRange, dropRedundantVoicings, ERASER } from '../lib/lyricsCore';
-import { renderRawToDOM, serializeEditor, getSelectedCharRange, setEditorRef, getCharOffset, rangeAtCharOffset, setCaretAtCharOffset, setLastCaretPos, getLastCaretPos, hitTestVoiceTap, setPendingCaret, takePendingCaret, requestVoiceFlash, takeVoiceFlashRequest, captureEditorSelection } from '../lib/lyricsDOM';
+import { renderRawToDOM, serializeEditor, getSelectedCharRange, setEditorRef, getCharOffset, rangeAtCharOffset, setCaretAtCharOffset, setLastCaretPos, getLastCaretPos, hitTestVoiceTap, setPendingCaret, takePendingCaret, requestVoiceFlash, takeVoiceFlashRequest, captureEditorSelection, dropFillerBreaks } from '../lib/lyricsDOM';
 import type { TagPreviewMode } from '../lib/lyricsCore';
 import { normalizeLyricsText } from '../lib/lyricsFormat';
 import { Anchor, Wand2, Eye, EyeOff, List, ClipboardPaste, Keyboard, FileUp, Headphones, Eraser, Undo2, Redo2, X } from 'lucide-react';
@@ -16,6 +16,9 @@ interface Props {
   /** Toggles transport playback (from useAudioEngine). Used by "Type while listening". */
   playPause?: () => void;
 }
+
+/** Pause in typing after which the new text is saved and gets its voice colour. */
+const TYPING_COMMIT_MS = 400;
 
 const TAG_PREVIEW_OPTIONS: { value: TagPreviewMode; label: string }[] = [
   { value: 'chip', label: 'Chip' },
@@ -313,6 +316,7 @@ export const LyricsBuilder: React.FC<Props> = ({ startRecording, stopRecording, 
     const state = useStore.getState();
     const voice = state.pendingVoice;
     if (!el || !voice) return;
+    dropFillerBreaks(el);
     const hit = hitTestVoiceTap(el, x, y);
     if (!hit) return; // tapped empty space: keep waiting
     const raw = serializeEditor(el);
@@ -379,7 +383,35 @@ export const LyricsBuilder: React.FC<Props> = ({ startRecording, stopRecording, 
       const r = sel.getRangeAt(0);
       pendingInsertRef.current = { pos: getCharOffset(el, r.startContainer, r.startOffset), voice };
     };
+    // Once typing pauses, save it so the new words take their voice's colour.
+    // Skipped (until the next input) when a re-render would disturb the user:
+    // text selected, caret on an empty line, or a tag still being typed (the
+    // parser drops an unclosed "[").
+    let commitTimer: number | undefined;
+    const cancelCommit = () => window.clearTimeout(commitTimer);
+    const commitTyping = () => {
+      const sel = window.getSelection();
+      if (document.activeElement !== el || !sel || !sel.isCollapsed || pendingInsertRef.current) return;
+      const before = caretOffset();
+      if (before === null) return;
+      const current = serializeEditor(el);
+      const lineStart = before === 0 ? 0 : current.lastIndexOf('\n', before - 1) + 1;
+      if (!current.slice(lineStart).split('\n', 1)[0].trim()) return;
+      if (/\[[^\]\n]*(\n|$)/.test(current)) return;
+      dropFillerBreaks(el);
+      const raw = serializeEditor(el);
+      const state = useStore.getState();
+      if (raw === state.lyricsText) return;
+      const caret = caretOffset() ?? raw.length;
+      setLastCaretPos(caret);
+      state.setLyricsText(raw, caret);
+    };
+    const scheduleCommit = () => {
+      cancelCommit();
+      commitTimer = window.setTimeout(commitTyping, TYPING_COMMIT_MS);
+    };
     const afterTyping = (data: string) => {
+      scheduleCommit();
       const state = useStore.getState();
       const map = buildTagColorMap(state.customTags);
       const ins = pendingInsertRef.current;
@@ -397,19 +429,22 @@ export const LyricsBuilder: React.FC<Props> = ({ startRecording, stopRecording, 
       }
       if (data.includes(']')) {
         const raw = serializeEditor(el);
-        if (raw !== state.lyricsText) state.setLyricsText(raw);
+        if (raw !== state.lyricsText) state.setLyricsText(raw, caretOffset() ?? raw.length);
       }
     };
     const onInput = (e: Event) => {
       const ie = e as InputEvent;
-      if (ie.isComposing) return;
+      if (ie.isComposing) { cancelCommit(); return; }
       afterTyping(ie.data ?? '');
     };
     const onCompositionEnd = (e: CompositionEvent) => afterTyping(e.data ?? '');
     el.addEventListener('beforeinput', onBeforeInput);
     el.addEventListener('input', onInput);
     el.addEventListener('compositionend', onCompositionEnd);
+    el.addEventListener('compositionstart', cancelCommit);
     return () => {
+      cancelCommit();
+      el.removeEventListener('compositionstart', cancelCommit);
       el.removeEventListener('beforeinput', onBeforeInput);
       el.removeEventListener('input', onInput);
       el.removeEventListener('compositionend', onCompositionEnd);
@@ -472,15 +507,16 @@ export const LyricsBuilder: React.FC<Props> = ({ startRecording, stopRecording, 
 
   const handleBlur = useCallback(() => {
     if (!editorRef.current) return;
+    dropFillerBreaks(editorRef.current);
     const newRaw = serializeEditor(editorRef.current);
-    if (newRaw !== lyricsText) {
-      setLyricsText(newRaw);
-    }
+    // Also when unchanged: a tag left alone on the line being typed can now
+    // move to its word (the store ignores the call if nothing changes).
+    setLyricsText(newRaw);
     if (!newRaw.trim()) {
       setStartPanelDismissed(false);
       setPasteFallbackHint(false);
     }
-  }, [lyricsText, setLyricsText]);
+  }, [setLyricsText]);
 
   const handleKeyDown = useCallback((e: React.KeyboardEvent) => {
     const state = useStore.getState();
@@ -724,7 +760,7 @@ export const LyricsBuilder: React.FC<Props> = ({ startRecording, stopRecording, 
             contentEditable
             suppressContentEditableWarning
             className={cn(
-              "w-full font-serif outline-none cursor-text select-text p-6",
+              "w-full font-serif outline-none cursor-text select-text whitespace-pre-wrap p-6",
               lyricsViewMode === 'scaled' ? "h-full" : ""
             )}
             style={{ caretColor: 'transparent', ...(lyricsViewMode === 'scaled' ? { minHeight: `${duration * PIXELS_PER_SECOND}px` } : {}) }}

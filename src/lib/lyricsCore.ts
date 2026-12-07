@@ -185,6 +185,37 @@ export function collapseEmptyVoicings(raw: string, tagColorMap: Record<string, s
   return out + raw.slice(last);
 }
 
+/**
+ * Invariant: a voicing tag sits right before the first word it voices; empty
+ * lines are voiceless. A tag separated from its word by a line break moves down
+ * to that word ("[S]\n\nHello" → "\n\n[S] Hello"), past section headers and
+ * time tags. Line breaks are kept. A tag with no word after it stays.
+ * `caret`: while typing, tags on the caret's line stay (their words are about
+ * to be typed). Expects collapseEmptyVoicings to have run.
+ */
+export function moveVoicingsToWords(raw: string, tagColorMap: Record<string, string>, caret?: number): string {
+  const tags = Array.from(raw.matchAll(/\[[^\]\n]+\]/g)).filter(m => isVoicingTagText(m[0], tagColorMap));
+  let out = raw;
+  // Last to first, so earlier positions stay valid.
+  for (const m of tags.reverse()) {
+    let start = m.index!;
+    let end = start + m[0].length;
+    const word = findNextWord(out, end);
+    if (!word || !out.slice(end, word.start).includes('\n')) continue;
+    if (caret !== undefined) {
+      const lineStart = raw.lastIndexOf('\n', start) + 1;
+      const nl = raw.indexOf('\n', start);
+      if (caret >= lineStart && caret <= (nl === -1 ? raw.length : nl)) continue;
+    }
+    const isBlank = (c: string) => c === ' ' || c === '\t';
+    while (isBlank(out[end])) end++;
+    // Nothing left after the tag on its line: drop the space before it too.
+    if (out[end] === '\n') while (start > 0 && isBlank(out[start - 1])) start--;
+    out = out.slice(0, start) + out.slice(end, word.start) + m[0] + ' ' + out.slice(word.start);
+  }
+  return out;
+}
+
 export function removeTagsInRange(raw: string, start: number, end: number, tagColorMap: Record<string, string>): string {
   const before = raw.slice(0, start);
   const middle = raw.slice(start, end);
