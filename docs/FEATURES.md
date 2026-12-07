@@ -71,7 +71,7 @@ This document tracks the features discussed, planned, implemented, and discarded
   - Text markers (e.g., `[Intro]`, `[Verse]`, `[Chorus]`, `[Bridge]`, `[Outro]`) inserted into lyrics text to structure the song.
   - **Not related to voicings/combo tags** — pure text labels for song sections.
   - Configurable list of section names via Settings (defaults: Intro, Verse, Chorus, Bridge, Outro).
-  - Insert buttons above the lyrics editor — click inserts `[Name]` on its own line **above the line containing the caret**, leaving that line intact; the caret stays on the same text (`insertSectionTag`). With no caret yet, the tag goes at the top. *(Past: inserted at the caret, splitting the line in two; earlier still, in a textarea edit mode.)*
+  - **Section** menu in the lyrics toolbar *(past: one button per section)* — choosing one inserts `[Name]` on its own line **above the line containing the caret**, leaving that line intact; the caret stays on the same text (`insertSectionTag`). With no caret yet, the tag goes at the top. *(Past: inserted at the caret, splitting the line in two; earlier still, in a textarea edit mode.)*
   - Styled in display mode as `text-zinc-500 italic uppercase tracking-[0.15em] text-[10px]` with `select-none`.
   - Parser regex updated: section tag group `(\[[A-Za-z][A-Za-z0-9\s\-]*?\])` added after voice tags, before newlines. *(Now: any `[text]` on one line that is not a voicing or time tag; headers are editable in place, 2026-12-07.)*
   - Section tags are plain `[Name]` markers — they don't affect voicings, colors, or paint bucket logic.

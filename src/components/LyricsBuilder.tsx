@@ -1,11 +1,11 @@
-import React, { useState, useMemo, useRef, useEffect, useCallback } from 'react';
+import React, { useState, useMemo, useRef, useEffect, useLayoutEffect, useCallback } from 'react';
 import { useStore } from '../store/useStore';
 import { cn, getTagLongLabel } from '../lib/utils';
 import { buildTagColorMap, parseLyrics, cleanupLyrics, postProcessSpaceColors, fillVoiceFrom, eraseVoiceChange, findNextWord, insertVoiceAt, expandRangeToWords, removeTagsInRange, dropRedundantVoicings, ERASER } from '../lib/lyricsCore';
 import { renderRawToDOM, serializeEditor, getSelectedCharRange, setEditorRef, getCharOffset, rangeAtCharOffset, setCaretAtCharOffset, setLastCaretPos, getLastCaretPos, hitTestVoiceTap, setPendingCaret, takePendingCaret, requestVoiceFlash, takeVoiceFlashRequest, captureEditorSelection, markFillerBreaks } from '../lib/lyricsDOM';
 import type { TagPreviewMode } from '../lib/lyricsCore';
 import { normalizeLyricsText } from '../lib/lyricsFormat';
-import { Anchor, Wand2, Eye, EyeOff, List, ClipboardPaste, Keyboard, FileUp, Headphones, Eraser, Undo2, Redo2, X } from 'lucide-react';
+import { Anchor, Wand2, Eye, EyeOff, List, ClipboardPaste, Keyboard, FileUp, Headphones, Eraser, Undo2, Redo2, X, ChevronDown } from 'lucide-react';
 import { VerticalHeatmap } from './VerticalHeatmap';
 import { useToolbarContext } from '../hooks/useToolbarContext';
 import { useAdaptiveLabels } from '../hooks/useAdaptiveLabels';
@@ -19,6 +19,9 @@ interface Props {
 
 /** Pause in typing after which the new text is saved and gets its voice colour. */
 const TYPING_COMMIT_MS = 400;
+
+/** Gap between the floating waiting-voice hint and the edge of the lyrics area. */
+const HINT_MARGIN = 8;
 
 const TAG_PREVIEW_OPTIONS: { value: TagPreviewMode; label: string }[] = [
   { value: 'chip', label: 'Chip' },
@@ -71,7 +74,11 @@ export const LyricsBuilder: React.FC<Props> = ({ startRecording, stopRecording, 
     : `min-h-[${largeBtnSize}px] p-2 text-xs`;
 
   const getBtnClass = (isSquare = false) => cn(btnClassBase, isSquare ? 'aspect-square' : '');
-  const btnIconSize = screenSize === 'small' ? 12 : screenSize === 'medium' ? 14 : 16;
+  // Toolbar buttons: same size as the voice and combo buttons in TrackBar.
+  const toolBtnSize = screenSize === 'small' ? smallBtnSize : screenSize === 'medium' ? mediumBtnSize : largeBtnSize;
+  const btnIconSize = Math.round(toolBtnSize * 0.45);
+  const toolBtnBox: React.CSSProperties = { width: toolBtnSize, height: toolBtnSize };
+  const toolBtnClass = 'flex items-center justify-center shrink-0 rounded transition-colors';
 
   const [showRaw, setShowRaw] = useState(false);
   // Start panel (empty lyrics): big buttons for the entry workflows. Dismissed
@@ -80,9 +87,25 @@ export const LyricsBuilder: React.FC<Props> = ({ startRecording, stopRecording, 
   const [pasteFallbackHint, setPasteFallbackHint] = useState(false);
   const fileInputRef = useRef<HTMLInputElement>(null);
 
+  // Section menu: closes on a tap outside it or Esc.
+  const [showSections, setShowSections] = useState(false);
+  const sectionMenuRef = useRef<HTMLDivElement>(null);
+  useEffect(() => {
+    if (!showSections) return;
+    const onDown = (e: PointerEvent) => { if (!sectionMenuRef.current?.contains(e.target as Node)) setShowSections(false); };
+    const onKey = (e: KeyboardEvent) => { if (e.key === 'Escape') setShowSections(false); };
+    document.addEventListener('pointerdown', onDown, true);
+    document.addEventListener('keydown', onKey);
+    return () => {
+      document.removeEventListener('pointerdown', onDown, true);
+      document.removeEventListener('keydown', onKey);
+    };
+  }, [showSections]);
+
   const containerRef = useRef<HTMLDivElement>(null);
   const editorRef = useRef<HTMLDivElement>(null);
   const caretOverlayRef = useRef<HTMLDivElement>(null);
+  const hintRef = useRef<HTMLDivElement>(null);
 
   const PIXELS_PER_SECOND = 20;
 
@@ -103,12 +126,33 @@ export const LyricsBuilder: React.FC<Props> = ({ startRecording, stopRecording, 
   // The native caret is hidden (caret-color: transparent) and replaced by an
   // overlay positioned at the tracked caret offset. It stays visible when focus
   // moves to the palette/toolbar and survives re-renders after painting.
+  // The hint sits at the top of the lyrics; if the cursor is there, at the bottom
+  // (above the voice palette, which covers the lower part in phone portrait).
+  const placeHint = useCallback(() => {
+    const hint = hintRef.current;
+    const container = containerRef.current;
+    const overlay = caretOverlayRef.current;
+    if (!hint || !container) return;
+    const area = container.getBoundingClientRect();
+    const height = hint.offsetHeight;
+    let top = HINT_MARGIN;
+    if (overlay && overlay.style.display !== 'none') {
+      const caret = overlay.getBoundingClientRect();
+      if (caret.top < area.top + top + height + HINT_MARGIN && caret.bottom > area.top) {
+        const palette = document.querySelector('[data-voice-palette]');
+        const bottom = palette ? Math.min(area.bottom, palette.getBoundingClientRect().top) : area.bottom;
+        top = Math.max(top, bottom - area.top - height - HINT_MARGIN);
+      }
+    }
+    hint.style.top = `${top}px`;
+  }, []);
+
   const updateCaretOverlay = useCallback(() => {
     const el = editorRef.current;
     const overlay = caretOverlayRef.current;
     const container = containerRef.current;
     if (!overlay) return;
-    const hide = () => { overlay.style.display = 'none'; };
+    const hide = () => { overlay.style.display = 'none'; placeHint(); };
     if (!el || !container) return hide();
 
     const sel = window.getSelection();
@@ -166,7 +210,10 @@ export const LyricsBuilder: React.FC<Props> = ({ startRecording, stopRecording, 
     overlay.style.animation = 'none';
     void overlay.offsetWidth;
     overlay.style.animation = '';
-  }, []);
+    placeHint();
+  }, [placeHint]);
+
+  useLayoutEffect(() => { if (pendingVoice) placeHint(); }, [pendingVoice, placeHint]);
 
   // Track the caret on every selection change (mouse, touch and keyboard).
   useEffect(() => {
@@ -596,35 +643,45 @@ export const LyricsBuilder: React.FC<Props> = ({ startRecording, stopRecording, 
 
   return (
     <div className="h-full flex flex-col overflow-hidden bg-zinc-950 text-zinc-200">
-      {/* Outside the scroll container, so it stays visible while the lyrics scroll. */}
-      <div className="flex items-center gap-1.5 p-2 border-b border-zinc-800 bg-zinc-900 flex-wrap shrink-0">
-        {sectionTags.filter(Boolean).map((tag) => (
-          <button
-            key={tag}
-            onPointerDown={(e) => { e.preventDefault(); insertSectionTag(tag); }}
-            className="px-2.5 py-1 bg-zinc-800 hover:bg-zinc-700 text-zinc-300 rounded text-[9px] font-bold uppercase tracking-wider transition-all"
-          >
-            [{tag}]
-          </button>
-        ))}
-        <div className="flex-1" />
-        {pendingVoice && (
-          <span className="flex items-center gap-1 text-[10px] font-bold text-yellow-300 bg-yellow-500/10 pl-2 pr-1 py-0.5 rounded">
-            {pendingVoice === ERASER ? 'Tap a voice change to remove it' : `Tap where ${getTagLongLabel(pendingVoice)} starts, or type`}
+      {/* Outside the scroll container, so it stays visible while the lyrics scroll.
+          Always one row: nothing in it may wrap or change its height. */}
+      <div className="relative z-50 flex items-center gap-1 sm:gap-1.5 p-1.5 border-b border-zinc-800 bg-zinc-900 shrink-0">
+        {sectionTags.some(Boolean) && (
+          <div ref={sectionMenuRef} className="relative shrink-0">
             <button
               onPointerDown={(e) => e.preventDefault()}
-              onClick={() => setPendingVoice(null)}
-              className="p-0.5 rounded hover:bg-yellow-500/20"
-              title="Cancel (Esc)"
+              onClick={() => setShowSections(v => !v)}
+              className={cn(toolBtnClass, "gap-1 px-2 text-xs font-bold", showSections ? "bg-zinc-700 text-zinc-100" : "bg-zinc-800 text-zinc-300 hover:bg-zinc-700")}
+              style={{ height: toolBtnSize }}
+              aria-haspopup="menu"
+              aria-expanded={showSections}
+              title="Insert a section above the cursor's line"
             >
-              <X size={12} />
+              Section <ChevronDown size={14} />
             </button>
-          </span>
+            {showSections && (
+              <div role="menu" className="absolute left-0 top-full mt-1 min-w-full max-h-[65vh] overflow-y-auto flex flex-col gap-1 p-1 rounded-lg border border-zinc-700 bg-zinc-900 shadow-xl">
+                {sectionTags.filter(Boolean).map((tag) => (
+                  <button
+                    key={tag}
+                    role="menuitem"
+                    onPointerDown={(e) => e.preventDefault()}
+                    onClick={() => { insertSectionTag(tag); setShowSections(false); }}
+                    className="shrink-0 px-3 text-left whitespace-nowrap rounded bg-zinc-800 hover:bg-zinc-700 text-zinc-200 text-xs font-bold transition-colors"
+                    style={{ height: toolBtnSize }}
+                  >
+                    {tag}
+                  </button>
+                ))}
+              </div>
+            )}
+          </div>
         )}
         <button
           onPointerDown={(e) => { e.preventDefault(); eraserSelRef.current = captureEditorSelection(); }}
           onClick={handleEraser}
-          className={cn("p-1 rounded transition-colors", pendingVoice === ERASER ? "bg-yellow-500/20 text-yellow-300 animate-pulse" : "bg-zinc-800 text-zinc-400 hover:bg-zinc-700")}
+          className={cn(toolBtnClass, pendingVoice === ERASER ? "bg-yellow-500/20 text-yellow-300 animate-pulse" : "bg-zinc-800 text-zinc-400 hover:bg-zinc-700")}
+          style={toolBtnBox}
           title="Eraser: tap a voice change to remove it, or select text first"
         >
           <Eraser size={btnIconSize} />
@@ -633,7 +690,8 @@ export const LyricsBuilder: React.FC<Props> = ({ startRecording, stopRecording, 
           onPointerDown={(e) => e.preventDefault()}
           onClick={handleUndo}
           disabled={lyricsUndo.length === 0}
-          className="p-1 rounded bg-zinc-800 text-zinc-400 hover:bg-zinc-700 disabled:opacity-30 transition-colors"
+          className={cn(toolBtnClass, "bg-zinc-800 text-zinc-400 hover:bg-zinc-700 disabled:opacity-30")}
+          style={toolBtnBox}
           title="Undo (Ctrl+Z)"
         >
           <Undo2 size={btnIconSize} />
@@ -642,33 +700,66 @@ export const LyricsBuilder: React.FC<Props> = ({ startRecording, stopRecording, 
           onPointerDown={(e) => e.preventDefault()}
           onClick={handleRedo}
           disabled={lyricsRedo.length === 0}
-          className="p-1 rounded bg-zinc-800 text-zinc-400 hover:bg-zinc-700 disabled:opacity-30 transition-colors"
+          className={cn(toolBtnClass, "bg-zinc-800 text-zinc-400 hover:bg-zinc-700 disabled:opacity-30")}
+          style={toolBtnBox}
           title="Redo (Ctrl+Shift+Z)"
         >
           <Redo2 size={btnIconSize} />
         </button>
+
+        <div className="flex-1" />
         <button
           onClick={cycleTagPreview}
-          className={cn("p-1 rounded transition-colors", "bg-zinc-800 text-zinc-400 hover:bg-zinc-700")}
+          className={cn(toolBtnClass, "bg-zinc-800 text-zinc-400 hover:bg-zinc-700")}
+          style={toolBtnBox}
           title={`Tags: ${tagPreviewMode}`}
         >
           {previewModeIcon}
         </button>
         <button
           onClick={() => setShowRaw(v => !v)}
-          className={cn("p-1 rounded transition-colors font-mono text-[9px] font-bold", showRaw ? "bg-yellow-500/20 text-yellow-400" : "bg-zinc-800 text-zinc-500 hover:bg-zinc-700")}
+          className={cn(toolBtnClass, "font-mono text-[11px] font-bold", showRaw ? "bg-yellow-500/20 text-yellow-400" : "bg-zinc-800 text-zinc-500 hover:bg-zinc-700")}
+          style={toolBtnBox}
           title="Toggle RAW view"
         >
           RAW
         </button>
         <button
           onClick={handleAutoSync}
-          className="p-1 rounded bg-zinc-800 text-zinc-400 hover:bg-zinc-700 transition-colors"
+          className={cn(toolBtnClass, "bg-zinc-800 text-zinc-400 hover:bg-zinc-700")}
+          style={toolBtnBox}
           title="Auto-sync time tags"
         >
           <Wand2 size={btnIconSize} />
         </button>
       </div>
+
+      {/* Waiting-voice hint: floats over the lyrics, so nothing moves when a voice
+          is pressed. Taps go through it to the words below, except on its X.
+          placeHint() keeps it away from the cursor. */}
+      {pendingVoice && (
+        <div className="relative z-[45] h-0 shrink-0 pointer-events-none">
+          <div
+            ref={hintRef}
+            role="status"
+            className="absolute left-1/2 -translate-x-1/2 w-max max-w-[95%] flex items-center pl-3 rounded-full border border-yellow-500/40 bg-zinc-900/90 text-yellow-300 text-xs font-bold shadow-xl"
+            style={{ top: HINT_MARGIN }}
+          >
+            <span className="truncate">
+              {pendingVoice === ERASER ? 'Tap a voice change to remove it' : `Tap where ${getTagLongLabel(pendingVoice)} starts, or type`}
+            </span>
+            <button
+              onPointerDown={(e) => e.preventDefault()}
+              onClick={() => setPendingVoice(null)}
+              className="pointer-events-auto shrink-0 flex items-center justify-center rounded-full hover:bg-yellow-500/20"
+              style={{ width: 36, height: 36 }}
+              title="Cancel (Esc)"
+            >
+              <X size={16} />
+            </button>
+          </div>
+        </div>
+      )}
 
       <div
         ref={containerRef}

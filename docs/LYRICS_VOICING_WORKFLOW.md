@@ -62,7 +62,10 @@ painted word.)*
 
 - Empty lines hold a placeholder `<br data-raw="">` so the cursor can stand on them; it is not part of
   the text. *(Past: empty line elements, which browsers skip.)*
-- The bar with sections and tools stays in place above the lyrics. *(Past: it scrolled away with them.)*
+- The toolbar stays in place above the lyrics and is always one row; its buttons are as big as the voice
+  buttons (36/44/52 px). Section tags are in a **Section** menu. While a voice waits, the hint floats over the
+  top of the lyrics, or over the bottom if the cursor is at the top; taps go through it to the words. *(Past: it scrolled away;
+  24 px buttons; one button per section; the hint wrapped it onto an extra row.)*
 - Section headers are ordinary text: place the cursor in one and edit it, brackets (shown faint)
   included. Any `[text]` that is not a voicing or time tag is a section. *(Past: a locked block; only
   plain letters, digits, spaces and `-+&` were accepted.)* A voice is never inserted inside a header.

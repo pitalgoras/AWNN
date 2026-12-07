@@ -239,7 +239,7 @@ export const TrackBar = ({ mode = 'mixer' as const, handlers }: { mode?: 'mixer'
       {isBottomPalette ? (
         /* Three rows: record, mute, voice; combos continue in the same rows.
            Fits 375 px (iPhone SE) with 5 tracks and 8 combos; scrolls sideways beyond that. */
-        <div className="fixed bottom-0 left-0 right-0 z-50 bg-zinc-900 border-t border-zinc-800 p-1.5 overflow-x-auto">
+        <div data-voice-palette className="fixed bottom-0 left-0 right-0 z-50 bg-zinc-900 border-t border-zinc-800 p-1.5 overflow-x-auto">
           <div className="flex flex-row gap-3 w-max">
             <div className="flex flex-row gap-1.5 shrink-0">
               {(tracks || []).filter(t => t.id !== 'metronome').map(track => (
