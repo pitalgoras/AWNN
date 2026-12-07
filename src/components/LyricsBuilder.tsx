@@ -1,8 +1,8 @@
 import React, { useState, useMemo, useRef, useEffect, useCallback } from 'react';
 import { useStore } from '../store/useStore';
 import { cn, getTagLongLabel } from '../lib/utils';
-import { buildTagColorMap, parseLyrics, cleanupLyrics, postProcessSpaceColors, fillVoiceFrom, eraseVoiceChange, findNextWord, insertVoiceAt, expandRangeToWords, removeTagsInRange, dropRedundantVoicings, caretAfterSection, ERASER } from '../lib/lyricsCore';
-import { renderRawToDOM, serializeEditor, getSelectedCharRange, setEditorRef, getCharOffset, rangeAtCharOffset, setCaretAtCharOffset, setLastCaretPos, getLastCaretPos, hitTestVoiceTap, setPendingCaret, takePendingCaret, requestVoiceFlash, takeVoiceFlashRequest, captureEditorSelection, markFillerBreaks, tagEndOffset } from '../lib/lyricsDOM';
+import { buildTagColorMap, parseLyrics, cleanupLyrics, postProcessSpaceColors, fillVoiceFrom, eraseVoiceChange, findNextWord, insertVoiceAt, expandRangeToWords, removeTagsInRange, dropRedundantVoicings, ERASER } from '../lib/lyricsCore';
+import { renderRawToDOM, serializeEditor, getSelectedCharRange, setEditorRef, getCharOffset, rangeAtCharOffset, setCaretAtCharOffset, setLastCaretPos, getLastCaretPos, hitTestVoiceTap, setPendingCaret, takePendingCaret, requestVoiceFlash, takeVoiceFlashRequest, captureEditorSelection, markFillerBreaks } from '../lib/lyricsDOM';
 import type { TagPreviewMode } from '../lib/lyricsCore';
 import { normalizeLyricsText } from '../lib/lyricsFormat';
 import { Anchor, Wand2, Eye, EyeOff, List, ClipboardPaste, Keyboard, FileUp, Headphones, Eraser, Undo2, Redo2, X } from 'lucide-react';
@@ -347,11 +347,7 @@ export const LyricsBuilder: React.FC<Props> = ({ startRecording, stopRecording, 
     else el.removeAttribute('inputmode');
   }, [pendingVoice, showRaw]);
 
-  // The click that follows a voice-placing tap must not also move the cursor.
-  const voiceTapClickRef = useRef(false);
-
   const handleEditorPointerDown = (e: React.PointerEvent) => {
-    if (e.isPrimary) voiceTapClickRef.current = !!useStore.getState().pendingVoice;
     if (!useStore.getState().pendingVoice || !e.isPrimary) return;
     // Placing a voice: don't move the cursor, select text or focus the editor.
     e.preventDefault();
@@ -364,20 +360,6 @@ export const LyricsBuilder: React.FC<Props> = ({ startRecording, stopRecording, 
     if (!t || t.id !== e.pointerId) return;
     if (Math.hypot(e.clientX - t.x, e.clientY - t.y) > 10) return; // a scroll, not a tap
     placePendingVoice(e.clientX, e.clientY, t.wasFocused);
-  };
-
-  // Section headers are not editable, so browsers don't put the cursor there:
-  // a tap on one moves it to where the section's text starts.
-  const handleEditorClick = (e: React.MouseEvent) => {
-    const el = editorRef.current;
-    if (!el || voiceTapClickRef.current) return;
-    const section = (e.target as Element).closest('.section-tag');
-    if (!(section instanceof HTMLElement) || !el.contains(section)) return;
-    const pos = caretAfterSection(serializeEditor(el), tagEndOffset(el, section), tagColorMap);
-    el.focus({ preventScroll: true });
-    setCaretAtCharOffset(el, pos);
-    setLastCaretPos(pos);
-    updateCaretOverlay();
   };
 
   // Typing: remember where the new text starts, then insert the waiting voice
@@ -439,7 +421,7 @@ export const LyricsBuilder: React.FC<Props> = ({ startRecording, stopRecording, 
         const raw = serializeEditor(el);
         const caret = caretOffset() ?? raw.length;
         const { text, inserted } = insertVoiceAt(raw, ins.pos, ins.voice, map);
-        if (inserted > 0) {
+        if (text !== raw) {
           setPendingCaret(caret + inserted);
           state.setLyricsText(text);
         }
@@ -512,9 +494,9 @@ export const LyricsBuilder: React.FC<Props> = ({ startRecording, stopRecording, 
     const sel = eraserSelRef.current;
     eraserSelRef.current = null;
     const el = editorRef.current;
-    if (sel && el) {
-      const raw = serializeEditor(el);
-      const r = expandRangeToWords(raw, sel.start, sel.end);
+    const raw = el ? serializeEditor(el) : '';
+    const r = sel ? expandRangeToWords(raw, sel.start, sel.end) : null;
+    if (r && r.start < r.end) {
       const newRaw = dropRedundantVoicings(removeTagsInRange(raw, r.start, r.end, tagColorMap), tagColorMap);
       setPendingVoice(null);
       if (newRaw !== raw) { requestVoiceFlash(); setLyricsText(newRaw); }
@@ -785,7 +767,6 @@ export const LyricsBuilder: React.FC<Props> = ({ startRecording, stopRecording, 
             style={{ caretColor: 'transparent', ...(lyricsViewMode === 'scaled' ? { minHeight: `${duration * PIXELS_PER_SECOND}px` } : {}) }}
             onPointerDown={handleEditorPointerDown}
             onPointerUp={handleEditorPointerUp}
-            onClick={handleEditorClick}
             onPointerCancel={() => { voiceTapRef.current = null; }}
             onPaste={handlePaste}
             onFocus={() => { editorFocusedRef.current = true; setStartPanelDismissed(true); updateCaretOverlay(); }}

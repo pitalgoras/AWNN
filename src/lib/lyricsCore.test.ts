@@ -1,5 +1,5 @@
 import { describe, it, expect } from 'vitest';
-import { parseLyrics, expandCaretToWord, applyTagToSelection, buildTagColorMap, collapseEmptyVoicings, moveVoicingsToWords, caretAfterSection, cleanupLyrics, fillVoiceFrom, brushVoice, eraseVoiceChange, dropRedundantVoicings, findNextWord, expandRangeToWords, voiceAt, insertVoiceAt } from './lyricsCore';
+import { parseLyrics, expandCaretToWord, applyTagToSelection, buildTagColorMap, collapseEmptyVoicings, moveVoicingsToWords, tagAround, cleanupLyrics, fillVoiceFrom, brushVoice, eraseVoiceChange, dropRedundantVoicings, findNextWord, expandRangeToWords, voiceAt, insertVoiceAt } from './lyricsCore';
 
 const word = (raw: string, pos: number) => {
   const { start, end } = expandCaretToWord(raw, pos);
@@ -305,26 +305,43 @@ describe('moveVoicingsToWords', () => {
   });
 });
 
-describe('caretAfterSection', () => {
+describe('editable section headers', () => {
   const map = buildTagColorMap([]);
-  /** Text with "|" where the cursor lands after tapping the first [Verse]. */
-  const tap = (raw: string) => {
-    const pos = caretAfterSection(raw, raw.indexOf('[Verse]') + '[Verse]'.length, map);
-    return raw.slice(0, pos) + '|' + raw.slice(pos);
-  };
+  const tokens = (raw: string) => parseLyrics(raw, map).flatMap(l => l.elements.map(e => `${e.type}:${e.text}`));
 
-  it('goes to the start of the next line', () => {
-    expect(tap('[Verse]\nHello')).toBe('[Verse]\n|Hello');
-    expect(tap('one\n[Verse]\n\ntwo')).toBe('one\n[Verse]\n|\ntwo');
+  it('accepts any name in brackets', () => {
+    for (const t of ['[Verse 2]', '[Refr\u00e3o]', '[2nd verse]', "[Chorus (x2), loud!]"]) expect(tokens(t)).toEqual([`section-tag:${t}`]);
   });
 
-  it('skips time and voicing tags', () => {
-    expect(tap('[Verse]\n[T:1.50] [S] Hello')).toBe('[Verse]\n[T:1.50] [S] |Hello');
+  it('keeps every character while a tag is half edited', () => {
+    for (const t of ['[Verse', 'Verse]', '[]', '[ ]', '[Ver[se]', 'a ] b [ c']) {
+      expect(parseLyrics(t, map).flatMap(l => l.elements.map(e => e.text)).join('')).toBe(t);
+    }
+    expect(tokens('[Verse\nHello]')).not.toContain('section-tag:[Verse\nHello]');
   });
 
-  it('stays right after the header otherwise', () => {
-    expect(tap('[Verse]')).toBe('[Verse]|');
-    expect(tap('[Verse] Hello\ntwo')).toBe('[Verse]| Hello\ntwo');
-    expect(tap('[Verse]\n[Chorus]\nHello')).toBe('[Verse]|\n[Chorus]\nHello');
+  it('still recognises voicings and time tags', () => {
+    expect(tokens('[T:1.50][S+A][Alto]')).toEqual(['time-tag:[T:1.50]', 'voice-tag:[S+A]', 'voice-tag:[A]']);
+  });
+
+  it('tagAround finds the tag only strictly inside it', () => {
+    const raw = 'a [Verse] b';
+    expect(tagAround(raw, 2)).toBeNull();
+    expect(tagAround(raw, 3)).toEqual({ start: 2, end: 9 });
+    expect(tagAround(raw, 8)).toEqual({ start: 2, end: 9 });
+    expect(tagAround(raw, 9)).toBeNull();
+    expect(tagAround('[Verse', 3)).toBeNull();
+  });
+
+  it('a selection never applies inside a header', () => {
+    const raw = '[Verse]\nHello World';
+    expect(expandRangeToWords(raw, 2, 4)).toEqual({ start: 7, end: 7 });
+    expect(expandRangeToWords(raw, 3, 10)).toEqual({ start: 7, end: 13 });
+  });
+
+  it('a voice waiting while typing in a header goes to the first word after it', () => {
+    const r = insertVoiceAt('[Verse]\nHello', 3, '[S]', map);
+    expect(r.inserted).toBe(0);
+    expect(moveVoicingsToWords(r.text, map)).toBe('[Verse]\n[S] Hello');
   });
 });

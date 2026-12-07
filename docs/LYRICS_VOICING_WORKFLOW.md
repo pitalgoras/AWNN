@@ -63,8 +63,9 @@ painted word.)*
 - Empty lines hold a placeholder `<br data-raw="">` so the cursor can stand on them; it is not part of
   the text. *(Past: empty line elements, which browsers skip.)*
 - The bar with sections and tools stays in place above the lyrics. *(Past: it scrolled away with them.)*
-- Tapping a section header puts the cursor where its text starts: the next line, after any time or
-  voicing tag. With a voice waiting, the tap places the voice instead.
+- Section headers are ordinary text: place the cursor in one and edit it, brackets (shown faint)
+  included. Any `[text]` that is not a voicing or time tag is a section. *(Past: a locked block; only
+  plain letters, digits, spaces and `-+&` were accepted.)* A voice is never inserted inside a header.
 - Typed tags take effect as soon as `]` is typed (not on blur).
 - Typed text takes the colour of its voice after a short pause in typing (400 ms). *(Past: only on
   blur or when another voice was applied.)*

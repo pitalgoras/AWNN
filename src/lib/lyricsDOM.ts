@@ -65,11 +65,19 @@ function renderElement(el: ParsedLine['elements'][0], tagPreviewMode: TagPreview
   }
 
   if (el.type === 'section-tag') {
+    // Ordinary editable text, brackets included (faint), so the cursor can be
+    // placed in it. No data-raw: it serializes from what is typed. Inline, not
+    // block: Enter would split a block inside the line instead of the line.
+    // (Past: a locked element without brackets that the cursor skipped.)
     const span = document.createElement('span');
-    span.setAttribute('data-raw', el.text);
-    span.contentEditable = 'false';
-    span.textContent = tagPreviewMode === 'full' ? el.text : el.text.slice(1, -1);
-    span.className = 'block section-tag text-[10px] font-bold text-zinc-500 italic tracking-[0.15em] mb-1 mt-2 select-none';
+    const bracket = (text: string) => {
+      const b = document.createElement('span');
+      b.textContent = text;
+      b.style.opacity = '0.45';
+      return b;
+    };
+    span.append(bracket('['), el.text.slice(1, -1), bracket(']'));
+    span.className = 'section-tag text-[10px] font-bold text-zinc-500 italic tracking-[0.15em]';
     span.setAttribute('data-start', String(el.startChar));
     span.setAttribute('data-end', String(el.endChar));
     return span;
@@ -191,7 +199,6 @@ export function renderRawToDOM(container: HTMLElement, parsedLines: ParsedLine[]
     }
 
     // Lines with only time/voicing tags have no text for the cursor either.
-    // (Not for section headers: they are blocks, it would add a blank line.)
     if (line.elements.every(el => el.type === 'time-tag' || el.type === 'voice-tag')) lineDiv.appendChild(fillerBreak());
 
     if (hasContent) frag.appendChild(lineDiv);
@@ -425,12 +432,6 @@ export function charOffsetFromPoint(root: HTMLElement, x: number, y: number): nu
   return getCharOffset(root, node, offset);
 }
 
-/** Live serialized offset of the end of a tag element (section header, chip). */
-export function tagEndOffset(root: HTMLElement, tag: HTMLElement): number {
-  const parent = tag.parentNode!;
-  return getCharOffset(root, parent, Array.prototype.indexOf.call(parent.childNodes, tag)) + (tag.getAttribute('data-raw') ?? '').length;
-}
-
 export type VoiceHit =
   | { kind: 'word'; start: number; end: number }
   | { kind: 'section'; start: number; end: number }
@@ -455,7 +456,8 @@ export function hitTestVoiceTap(root: HTMLElement, x: number, y: number): VoiceH
       // A word span that was typed in may hold several words: use the caret rule.
       const edited = end - start !== Number(tagged.getAttribute('data-end')) - Number(tagged.getAttribute('data-start'));
       if (tagged.hasAttribute('data-word') && !edited) return { kind: 'word', start, end };
-      if (tagged.classList.contains('section-tag')) return { kind: 'section', start, end };
+      // After Enter in a header, the browser's new line is a copy of it: only a whole tag counts.
+      if (tagged.classList.contains('section-tag') && /^\[[^[\]\n]+\]$/.test(serializeNode(tagged).trim())) return { kind: 'section', start, end };
       if (tagged.hasAttribute('data-voice-tag')) return { kind: 'voice-tag', start, end };
     }
   }

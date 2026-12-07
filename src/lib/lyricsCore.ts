@@ -36,7 +36,10 @@ export function isVoicingTag(tagText: string, tagColorMap: Record<string, string
   return tagColorMap[tagText] !== undefined;
 }
 
-const TOKENIZE_RE = /(\[T:\d+(\.\d+)?\])|(\[(ALL|S|A|T|B|Acc|S[+&]A|T[+&]B)\])|(\[[A-Za-z][A-Za-z0-9\s\-+&]*?\])|(\n)|([^\s\[\]\n]+)|([ \t ]+)/g;
+// Any other [text] on one line is a voicing (if known) or a section header. A
+// bracket without a partner is a word, so no typed character is ever dropped.
+// (Past: names with accents, digits first or punctuation lost their brackets.)
+const TOKENIZE_RE = /(\[T:\d+(\.\d+)?\])|(\[(ALL|S|A|T|B|Acc|S[+&]A|T[+&]B)\])|(\[(?=[^[\]\n]*\S)[^[\]\n]+\])|(\n)|([^\s[\]]+|[[\]])|([ \t\u00a0]+)/g;
 
 export function parseLyrics(text: string, tagColorMap: Record<string, string>): ParsedLine[] {
   const list: ParsedLine[] = [];
@@ -395,27 +398,23 @@ export function findNextWord(raw: string, fromPos: number): { start: number; end
   return null;
 }
 
-/**
- * Where the cursor goes when a section header ending at `sectionEnd` is tapped:
- * where the section's first words go. That is the start of the next line, after
- * its time and voicing tags, so typed text gets the section's voice. If text
- * follows on the header's own line, or the next line is another header (or
- * there is none), it is right after the header.
- */
-export function caretAfterSection(raw: string, sectionEnd: number, tagColorMap: Record<string, string>): number {
-  const nl = raw.indexOf('\n', sectionEnd);
-  if (nl === -1 || raw.slice(sectionEnd, nl).trim()) return sectionEnd;
-  let pos = nl + 1;
-  let m: RegExpMatchArray | null;
-  while ((m = raw.slice(pos).match(/^[ \t]*(\[[^\]\n]+\])[ \t]*/))) {
-    if (!/^\[T:\d+(\.\d+)?\]$/.test(m[1]) && !isVoicingTagText(m[1], tagColorMap)) return sectionEnd;
-    pos += m[0].length;
-  }
-  return pos;
+/** The bracket tag that `pos` is strictly inside of ("[Ver|se]"), or null. */
+export function tagAround(raw: string, pos: number): { start: number; end: number } | null {
+  const open = pos > 0 ? raw.lastIndexOf('[', pos - 1) : -1;
+  if (open === -1) return null;
+  const m = raw.slice(open).match(/^\[[^[\]\n]+\]/);
+  return m && pos < open + m[0].length ? { start: open, end: open + m[0].length } : null;
 }
 
-/** Widen [start, end) so it never cuts a word in half (selections from the editor). */
+/**
+ * Widen [start, end) so it never cuts a word in half (selections from the
+ * editor). An end inside a section header moves out of it; a selection entirely
+ * inside one comes back empty (start === end): there is nothing to voice.
+ */
 export function expandRangeToWords(raw: string, start: number, end: number): { start: number; end: number } {
+  start = tagAround(raw, start)?.end ?? start;
+  end = tagAround(raw, end)?.start ?? end;
+  if (start >= end) return { start, end: start };
   const isWordCh = (c: string | undefined) => c !== undefined && /\S/.test(c) && c !== '[' && c !== ']';
   while (start > 0 && isWordCh(raw[start - 1]) && isWordCh(raw[start])) start--;
   while (end < raw.length && isWordCh(raw[end - 1]) && isWordCh(raw[end])) end++;
@@ -432,10 +431,13 @@ export function voiceAt(raw: string, pos: number, tagColorMap: Record<string, st
  * A voice was waiting and the user started typing at `pos`: put the tag in
  * front of the typed text ("Hello|" + "W" → "Hello [A] W"). Returns the new
  * text and how many characters were inserted before `pos` (to move the caret).
- * Nothing is inserted if that voice is already active there.
+ * Nothing is inserted if that voice is already active there. While typing in a
+ * section header, the tag goes after the header (inserted: 0, the caret stays).
  */
 export function insertVoiceAt(raw: string, pos: number, tag: string, tagColorMap: Record<string, string>): { text: string; inserted: number } {
   if (voiceAt(raw, pos, tagColorMap) === normalizeVoicingTag(tag)) return { text: raw, inserted: 0 };
+  const header = tagAround(raw, pos);
+  if (header) return { text: raw.slice(0, header.end) + ' ' + tag + ' ' + raw.slice(header.end), inserted: 0 };
   const needSpaceBefore = pos > 0 && !/\s/.test(raw[pos - 1]);
   const ins = (needSpaceBefore ? ' ' : '') + tag + ' ';
   return { text: raw.slice(0, pos) + ins + raw.slice(pos), inserted: ins.length };

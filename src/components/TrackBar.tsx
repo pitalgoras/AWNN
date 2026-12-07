@@ -148,9 +148,9 @@ export const TrackBar = ({ mode = 'mixer' as const, handlers }: { mode?: 'mixer'
   const chooseVoice = (tagId: string, sel: { start: number; end: number } | null) => {
     const state = useStore.getState();
     const editor = getEditorRef();
-    if (sel && editor) {
-      const raw = serializeEditor(editor);
-      const r = expandRangeToWords(raw, sel.start, sel.end);
+    const raw = editor ? serializeEditor(editor) : '';
+    const r = sel ? expandRangeToWords(raw, sel.start, sel.end) : null;
+    if (r && r.start < r.end) {
       state.setActiveTagId(tagId);
       state.setPendingVoice(null);
       const newRaw = tagId === ERASER
