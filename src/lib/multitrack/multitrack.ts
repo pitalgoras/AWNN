@@ -1,3 +1,4 @@
+import { needsResume } from '../audio/contextState'
 import WaveSurfer, { type WaveSurferOptions } from 'wavesurfer.js'
 import RegionsPlugin from 'wavesurfer.js/dist/plugins/regions.js'
 import TimelinePlugin, { type TimelinePluginOptions } from 'wavesurfer.js/dist/plugins/timeline.js'
@@ -83,7 +84,7 @@ export type MultitrackEvents = {
 
 export type MultitrackTracks = Array<TrackOptions>
 
-const PLACEHOLDER_TRACK = {
+const PLACEHOLDER_TRACK: TrackOptions & { url: string } = {
   id: 'placeholder',
   url: 'data:audio/mp3;base64,SUQzBAAAAAAAI1RTU0UAAAAPAAADTGF2ZjU2LjM2LjEwMAAAAAAAAAAAAAAA//OEAAAAAAAAAAAAAAAAAAAAAAAASW5mbwAAAA8AAAAEAAABIADAwMDAwMDAwMDAwMDAwMDAwMDAwMDAwMDV1dXV1dXV1dXV1dXV1dXV1dXV1dXV1dXV6urq6urq6urq6urq6urq6urq6urq6urq6v////////////////////////////////8AAAAATGF2YzU2LjQxAAAAAAAAAAAAAAAAJAAAAAAAAAAAASDs90hvAAAAAAAAAAAAAAAAAAAA//MUZAAAAAGkAAAAAAAAA0gAAAAATEFN//MUZAMAAAGkAAAAAAAAA0gAAAAARTMu//MUZAYAAAGkAAAAAAAAA0gAAAAAOTku//MUZAkAAAGkAAAAAAAAA0gAAAAANVVV',
   peaks: [[0]],
@@ -118,7 +119,10 @@ class MultiTrack extends EventEmitter<MultitrackEvents> {
 
     this.audioContext = options.audioContext || new AudioContext()
 
-    this.tracks = tracks.concat({ ...PLACEHOLDER_TRACK }).map((track) => ({
+    // The placeholder is silent: give it a buffer instead of decoding its (almost
+    // empty) MP3, which strict decoders may reject.
+    const silence = this.audioContext.createBuffer(1, 1, this.audioContext.sampleRate)
+    this.tracks = tracks.concat({ ...PLACEHOLDER_TRACK, audioBuffer: silence }).map((track) => ({
       ...track,
       startPosition: track.startPosition || 0,
       peaks: track.peaks || (track.url || track.options?.media ? undefined : [new Float32Array([0])]),
@@ -562,8 +566,8 @@ class MultiTrack extends EventEmitter<MultitrackEvents> {
 
   public play(startTime?: number) {
     this._isPlaying = true;
-    if (this.audioContext && this.audioContext.state === 'suspended') {
-      this.audioContext.resume()
+    if (this.audioContext && needsResume(this.audioContext)) {
+      this.audioContext.resume().catch((err) => console.warn('AudioContext resume failed:', err))
     }
 
     // Schedule all tracks to start slightly in the future to ensure perfect sync

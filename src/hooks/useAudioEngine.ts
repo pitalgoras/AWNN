@@ -6,6 +6,7 @@ import { useStore } from '../store/useStore';
 import { RecordingEngine, RecordingConfig, RecordingCallbacks } from '../audio/recording/RecordingEngine';
 import { MetronomeEngine } from '../audio/metronome/MetronomeEngine';
 import { WelcomeBeep } from '../audio/calibration/WelcomeBeep';
+import { needsResume } from '../lib/audio/contextState';
 import { perfLogger } from '../utils/PerformanceLogger';
 
 // Override WaveSurfer.prototype.load to catch unhandled promise rejections globally
@@ -439,7 +440,7 @@ const {
 
         // Resume if suspended - fire-and-forget since this requires a user gesture
         // and will resolve on first click/keypress. Don't block init on this.
-        if (audioContextRef.current?.state === 'suspended') {
+        if (audioContextRef.current && needsResume(audioContextRef.current)) {
           audioContextRef.current.resume().catch(() => {/* expected on page load */});
         }
 
@@ -472,6 +473,8 @@ const {
         const secondsPerBeat = 1 / beatsPerSecond;
         const secondsPerBar = secondsPerBeat * (timeSignature?.[0] || 4);
 
+        const silence = audioContextRef.current.createBuffer(1, 1, audioContextRef.current.sampleRate);
+
         (tracks || []).forEach(t => {
           const isMetronome = t.id === 'metronome';
           if (isMetronome) return;
@@ -480,6 +483,7 @@ const {
               id: t.id,
               trackId: t.id,
               url: SILENT_WAV,
+              audioBuffer: silence, // no decoding needed for an empty track
               startPosition: 0,
               volume: 0,
                 options: {
@@ -1177,7 +1181,7 @@ const {
     if (!multitrackRef.current) return;
 
     // Resume AudioContext on user gesture
-    if (audioContextRef.current?.state === 'suspended') {
+    if (audioContextRef.current && needsResume(audioContextRef.current)) {
       await audioContextRef.current.resume();
     }
 

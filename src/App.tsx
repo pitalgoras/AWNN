@@ -273,7 +273,10 @@ export default function App() {
 
   // Fullscreen toggle
   const [isFullscreen, setIsFullscreen] = useState(false);
+  // iPhone browsers have no fullscreen API for pages.
+  const canFullscreen = typeof document.documentElement.requestFullscreen === 'function';
   const toggleFullscreen = () => {
+    if (!canFullscreen) return;
     if (!document.fullscreenElement) {
       document.documentElement.requestFullscreen().catch(() => {});
     } else {
@@ -290,12 +293,13 @@ export default function App() {
 
   // Request fullscreen on first user interaction (tap/click anywhere)
   useEffect(() => {
+    if (!canFullscreen) return;
     const handler = () => {
       document.documentElement.requestFullscreen().catch(() => {});
     };
     document.addEventListener('pointerdown', handler, { once: true });
     return () => document.removeEventListener('pointerdown', handler);
-  }, []);
+  }, [canFullscreen]);
 
   // Logo menu state
   const [showLogoMenu, setShowLogoMenu] = useState(false);
@@ -822,7 +826,7 @@ export default function App() {
     </button>
   );
 
-  const renderFullscreenBtn = () => (
+  const renderFullscreenBtn = () => canFullscreen && (
     <button onClick={toggleFullscreen} className={cn(toolbarBtn(true, "text-zinc-400 hover:text-zinc-100 hover:bg-zinc-800"))} title={isFullscreen ? "Exit Fullscreen" : "Fullscreen"}>
       {isFullscreen ? <Minimize size={headerIconSize} /> : <Maximize size={headerIconSize} />}
     </button>
@@ -857,7 +861,7 @@ export default function App() {
 
       {/* Loading Overlay */}
       {!isReady && (
-        <div className="fixed inset-0 z-[1000] bg-zinc-950 flex flex-col items-center justify-center gap-4">
+        <div data-engine-loading className="fixed inset-0 z-[1000] bg-zinc-950 flex flex-col items-center justify-center gap-4">
           <div className="w-12 h-12 border-4 border-zinc-800 border-t-zinc-100 rounded-full animate-spin" />
           <div className="flex flex-col items-center gap-1">
             <h2 className="text-lg font-semibold tracking-tight">Initializing Engine</h2>

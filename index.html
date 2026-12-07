@@ -4,6 +4,46 @@
         <meta charset="UTF-8" />
         <meta name="viewport" content="width=device-width,initial-scale=1.0" />
         <title>AWNN</title>
+        <script>
+            // If the app is not up after 10 s, show why on the page: phones have no
+            // console. Plain old JavaScript, so it runs even if the app's code does not.
+            (function () {
+                var errors = [];
+                function add(kind, e) {
+                    var text = e && e.message ? (e.name || 'Error') + ': ' + e.message : String(e);
+                    if (errors.length < 12) errors.push(kind + ': ' + text.slice(0, 300));
+                }
+                window.addEventListener('error', function (e) {
+                    var t = e.target;
+                    if (t && t !== window && (t.src || t.href)) add('load', 'could not load ' + (t.src || t.href));
+                    else add('error', (e.message || 'unknown') + ' (' + (e.filename || '').split('/').pop() + ':' + e.lineno + ')');
+                }, true);
+                window.addEventListener('unhandledrejection', function (e) { add('promise', e.reason); });
+                var original = console.error;
+                console.error = function () {
+                    add('log', Array.prototype.map.call(arguments, function (a) { return a && a.message ? a.message : String(a); }).join(' '));
+                    original.apply(console, arguments);
+                };
+                setTimeout(function () {
+                    function starting() {
+                        var root = document.getElementById('root');
+                        return !root || !root.firstChild || !!document.querySelector('[data-engine-loading]');
+                    }
+                    if (!starting()) return;
+                    var ctx = window.__audioContext;
+                    var box = document.createElement('pre');
+                    box.id = 'startup-report';
+                    box.style.cssText = 'position:fixed;left:8px;right:8px;bottom:8px;max-height:45%;overflow:auto;z-index:2000;margin:0;padding:12px;background:#27272a;color:#fafafa;font:12px/1.4 monospace;white-space:pre-wrap;word-break:break-word;border-radius:8px;-webkit-user-select:text;user-select:text';
+                    box.textContent = 'AWNN is taking too long to start. Please send a screenshot of this.\n\n' +
+                        (errors.length ? errors.join('\n') : 'No errors reported.') +
+                        '\n\naudio: ' + (ctx ? ctx.state + ' ' + ctx.sampleRate : 'none') + '\n' + navigator.userAgent;
+                    document.body.appendChild(box);
+                    var timer = setInterval(function () {
+                        if (!starting()) { clearInterval(timer); box.parentNode.removeChild(box); }
+                    }, 1000);
+                }, 10000);
+            })();
+        </script>
     </head>
     <body>
         <div id="root"></div>

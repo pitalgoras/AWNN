@@ -5,6 +5,7 @@
   * REQUIREMENT: AudioWorklet is mandatory for this app to work correctly.
   * No fallback to MediaRecorder is provided.
   */
+import { needsResume } from '../../lib/audio/contextState';
 import { audioBufferToWav } from '../processing/audioBufferToWav';
 import { calculatePeaksAsync } from '../processing/audioUtils';
 import { perfLogger } from '../../utils/PerformanceLogger';
@@ -231,7 +232,7 @@ export class RecordingEngine {
 
     // FIXED: Resume AudioContext if suspended BEFORE creating AudioWorklet
     // Without this, currentTime doesn't advance and the worklet never starts
-    if (audioContext.state === 'suspended') {
+    if (needsResume(audioContext)) {
       await audioContext.resume();
     }
 

@@ -98,6 +98,13 @@ class WebAudioPlayer {
           this.play()
         }
       })
+      .catch((err) => {
+        // MultiTrack waits for every track's 'loadedmetadata'. Without this, one
+        // clip the browser cannot decode left the app on "Initializing Engine".
+        if (this.src !== value) return
+        console.error('WebAudioPlayer: could not load audio, using silence', value.slice(0, 60), String(err))
+        this.setBuffer(this.audioContext.createBuffer(1, 1, this.audioContext.sampleRate))
+      })
   }
 
   setBuffer(audioBuffer: AudioBuffer) {
