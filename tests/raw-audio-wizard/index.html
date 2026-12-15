@@ -1,0 +1,46 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+  <meta charset="UTF-8" />
+  <meta name="viewport" content="width=device-width, initial-scale=1.0" />
+  <title>Raw Audio Diagnostic Wizard</title>
+  <script type="module" src="./main.ts"></script>
+</head>
+<body>
+  <div class="container">
+    <h1>🎤 Raw Audio Diagnostic Wizard</h1>
+    <p style="color:#a1a1aa;font-size:12px">
+      Tests whether your browser and system deliver raw (unprocessed) audio from the microphone.
+      Run individual modules or the full diagnostic.
+    </p>
+
+    <div id="status" class="toast info">Ready</div>
+    <div id="progress"></div>
+
+    <div class="toolbar">
+      <button id="run-all" class="btn">Run Full Diagnostic</button>
+    </div>
+
+    <h2>Quick Module Runner</h2>
+    <div class="module-grid">
+      <button data-module="detector" class="module-btn">A: Detect</button>
+      <button data-module="constraint" class="module-btn">B: Constraints</button>
+      <button data-module="signal" class="module-btn">C: Signal</button>
+      <button data-module="aec" class="module-btn">D: AEC</button>
+      <button data-module="latency" class="module-btn">E: Latency</button>
+    </div>
+
+    <h2>Platform Info</h2>
+    <div id="platform-info"></div>
+
+    <h2>Results</h2>
+    <div id="results"></div>
+
+    <h2>Remediation</h2>
+    <div id="remediation"></div>
+
+    <h2>Browser Comparison Matrix</h2>
+    <div id="matrix-table"></div>
+  </div>
+</body>
+</html>
