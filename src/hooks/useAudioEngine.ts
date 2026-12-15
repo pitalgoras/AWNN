@@ -1149,7 +1149,8 @@ const {
         recordingMetronomeSyncedRef.current = false;
         return;
       }
-      startClicks(currentTime + secondsPerBar);
+      // From where the tracks start, so a count-in bar clicks too.
+      if (multitrackRef.current) startClicks(multitrackRef.current.startMultitrackTime);
     } else {
       metronomeEngineRef.current.updateConfig({ isPlaying: false });
     }

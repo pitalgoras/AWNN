@@ -1520,6 +1520,7 @@ Not scripted: Firefox, and real phones with an on-screen keyboard.
 - `RecordingEngine` picks `startAt` and hands it to `onStartPlayback`, which starts tracks and clicks synchronously. Punch-ins during playback use the transport's base.
 - The metronome uses the base without `outputLatency`, on play, seek and record.
 - The worklet reports `firstFrame` and `stoppedFrame`: short heads no longer shift the clip, and a stop before the punch-in is "no take" with a message.
+- The count-in bar of normal playback (Count-in "Always") now clicks. *(Past: the bar was silent.)*
 - Pausing after a recording that began in the count-in of playback keeps the take (it was cancelled).
 
 ### About `SINGLE_CLOCK_MIGRATION.md`

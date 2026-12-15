@@ -162,6 +162,8 @@ try {
         const click = list.find((e) => e.type === 'START_AT');
         const error = click && beatError(click.nextBeatFrame, click.sr, trackStart(list));
         check(Math.abs(error) < MAX_SCHEDULE_MS, `play ${i}: clicks ${error?.toFixed(2)} ms from the tracks (output latency ${(click?.out * 1000).toFixed(0)} ms)`);
+        const first = click && (click.nextBeatFrame / click.sr - trackStart(list)) * 1000;
+        check(Math.abs(first) < MAX_SCHEDULE_MS && click.beatIndex === 0, `play ${i}: the count-in clicks from its first beat (${first?.toFixed(2)} ms)`);
         await press(PLAY); await rewind();
     }
     for (let i = 1; i <= 3; i++) {
