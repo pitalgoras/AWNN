@@ -20,6 +20,7 @@ export default defineConfig(({mode}) => {
         input: {
           main: path.resolve(__dirname, 'index.html'),
           'tests/calibration-test/index': path.resolve(__dirname, 'tests/calibration-test/index.html'),
+          'tests/device-check/index': path.resolve(__dirname, 'tests/device-check/index.html'),
           'tests/calibration-test/minimal-test': path.resolve(__dirname, 'tests/calibration-test/minimal-test.html'),
         },
       },

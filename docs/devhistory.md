@@ -1506,7 +1506,7 @@ Not scripted: Firefox, and real phones with an on-screen keyboard.
 
 ## AB. One Start Time for Tracks, Clicks and Recordings (2026-12-15)
 
-### Problem (measured in headless Chromium, output latency ≈ 320 ms)
+### Problem (measured in headless Chromium, output latency ≈ 320 ms, most likely a Bluetooth output)
 | Case | Error | Cause |
 |---|---|---|
 | Normal play | clicks late by the full output latency | `outputLatency` was added to the click times, not to the tracks |
@@ -1537,3 +1537,27 @@ this change keep their position, and calibrations or extra offsets tuned by ear 
 ### Open
 - Seeking during playback: jumps under 0.3 s may not move the audio, and clips still ahead may keep their old start (read in the code, not tested).
 - Calibration: one automatic test plus claps, results saved per device.
+
+## AC. Device Check Page (2026-12-15)
+
+Priority: Chromium on Android with Bluetooth earbuds, preferably recording with the phone's own
+microphone. There were no recorded measurements from any phone or Bluetooth device to design calibration on.
+
+### What Chromium's Android source says (main branch, not tested on phones yet)
+- Choosing microphone and output separately is desktop-only. On phones `getUserMedia` offers pairs
+  ("Speakerphone", "Bluetooth headset", …), and the default prefers wired, then USB, then Bluetooth.
+- With echo cancellation and the other processing off, Chromium does not enter call mode and playback stays normal media.
+- So "Speakerphone" with processing off **may** give the phone's microphone and good sound in the earbuds.
+
+### The page (`tests/device-check/`)
+- **Self-check:** the unit checks in `cases.ts` (also run by vitest) plus the audio engine, clock and reported latency.
+- **Full test**, per microphone: how the sound changes when it opens, which microphone really hears taps, the
+  delay (two rounds, reopening the microphone between them), and how high the sound reaches.
+- **Delay only** for repeats after reconnecting, and **Stability** (12 measurements in about 3 minutes).
+- Opens audio as the app does (default `AudioContext`, same constraints), unlike the calibration page (44.1 kHz, `latencyHint: 0`).
+- The probe is a wake tone and six chirps inside 700–3300 Hz, so it passes call-quality Bluetooth. At least four
+  chirps must agree within 2 ms, otherwise the result is "not heard", never a number.
+- Nobody has to keep time: claps were left out because people clap tens of ms off the beat.
+
+Checked in Chromium with a simulated microphone: 250 ms came back as 267–268 ms and 180 ms as 201 ms, the
+simulated microphone adding about 20 ms of its own.

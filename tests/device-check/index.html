@@ -1,0 +1,86 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+<meta charset="UTF-8">
+<meta name="viewport" content="width=device-width, initial-scale=1.0">
+<meta name="robots" content="noindex">
+<title>AWNN Device Check</title>
+<style>
+  *, *::before, *::after { box-sizing: border-box; margin: 0; }
+  body { font: 16px/1.45 system-ui, sans-serif; background: #111; color: #e4e4e7; padding: 16px 16px 80px; max-width: 560px; margin: 0 auto; }
+  h1 { font-size: 22px; } h2 { font-size: 17px; margin-bottom: 6px; }
+  p, li { color: #a1a1aa; font-size: 15px; } p + p { margin-top: 6px; }
+  section { background: #18181b; border: 1px solid #27272a; border-radius: 12px; padding: 16px; margin-top: 14px; }
+  button, select, input[type=text] { font: inherit; min-height: 48px; border-radius: 10px; width: 100%; margin-top: 10px; padding: 8px 14px; }
+  button { background: #3b82f6; color: #fff; border: 0; font-weight: 600; touch-action: manipulation; }
+  button.plain { background: #27272a; color: #e4e4e7; } button:disabled { opacity: .4; }
+  select, input[type=text] { background: #27272a; color: #e4e4e7; border: 1px solid #3f3f46; }
+  input[type=range] { width: 100%; height: 40px; }
+  label { display: block; margin-top: 12px; font-size: 15px; color: #d4d4d8; }
+  label.check { display: flex; gap: 10px; align-items: center; min-height: 44px; } label.check input { width: 22px; height: 22px; }
+  .mic { border-top: 1px solid #27272a; margin-top: 14px; padding-top: 12px; } .mic b { display: block; }
+  .row { display: flex; gap: 8px; } .row button { flex: 1; }
+  ul { list-style: none; padding: 0; margin-top: 10px; } .ok::before { content: '✓ '; color: #86efac; } .bad { color: #fca5a5; } .bad::before { content: '✗ '; }
+  .result { border-top: 1px solid #27272a; margin-top: 12px; padding-top: 10px; font-size: 14px; white-space: pre-line; color: #d4d4d8; }
+  .warn { color: #facc15; } .note { font-size: 13px; overflow-wrap: anywhere; } a { color: #93c5fd; }
+  dialog { border: 0; padding: 24px 20px; width: 100vw; max-width: 560px; height: 100dvh; max-height: 100dvh; margin: 0 auto; background: #18181b; color: #e4e4e7; }
+  dialog[open] { display: flex; flex-direction: column; } dialog h2 { font-size: 24px; line-height: 1.25; } dialog p { font-size: 18px; margin-top: 12px; white-space: pre-line; }
+  #step-buttons { margin-top: auto; padding-top: 20px; } #step-buttons button { min-height: 56px; font-size: 18px; }
+</style>
+</head>
+<body>
+<h1>AWNN Device Check</h1>
+<p>Finds out how this phone or computer handles sound for AWNN. Run it once for each set of headphones.</p>
+
+<section>
+  <h2>Your setup</h2>
+  <label>Sound comes from
+    <select id="output">
+      <option>Bluetooth earbuds</option><option>Bluetooth headphones</option><option>Bluetooth speaker</option>
+      <option>Wired headphones</option><option>Built-in speaker</option><option>USB interface or headset</option><option>Other</option>
+    </select>
+  </label>
+  <label>Phone and headphones (optional)<input type="text" id="setup" placeholder="e.g. Pixel 8, Sony WF-1000" autocomplete="off"></label>
+  <label>This is
+    <select id="when"><option>the first try</option><option>after reloading the page</option><option>after reconnecting the headphones</option><option>after restarting the phone</option></select>
+  </label>
+  <label>Volume of the test sounds <span id="volume-text"></span><input type="range" id="volume" min="0.05" max="0.9" step="0.05" value="0.3"></label>
+</section>
+
+<section>
+  <h2>1. Self-check</h2>
+  <p>Runs the unit tests on this device. No microphone, no sound. Takes up to a minute.</p>
+  <button id="self">Run self-check</button>
+  <ul id="self-list"></ul>
+</section>
+
+<section>
+  <h2>2. Microphones</h2>
+  <p><b>Full test</b> (2–3 min): which microphone is really used, what it does to the sound, and the delay.</p>
+  <p><b>Delay only</b> (40 s): repeat it after reconnecting or reloading.</p>
+  <p><b>Stability</b> (3 min): whether the delay moves while you work.</p>
+  <button id="find">Find microphones</button>
+  <label class="check" id="processed-row" hidden><input type="checkbox" id="processed"> Also show each with echo cancellation on</label>
+  <div id="mics"></div>
+</section>
+
+<section>
+  <h2>3. Results</h2>
+  <p id="empty">Nothing yet. Results stay on this device until you send them.</p>
+  <div id="results"></div>
+  <div id="send-box" hidden>
+    <label>Anything else worth knowing?<input type="text" id="note" autocomplete="off"></label>
+    <button id="copy">Copy results</button>
+    <button id="upload" class="plain">Upload and get a link</button>
+    <p class="note">Anyone with the link can read the results. They include your notes and the microphones' names, but no recordings.</p>
+    <p class="note" id="sent"></p>
+    <button id="clear" class="plain">Delete results</button>
+  </div>
+</section>
+
+<p class="note" style="margin-top:20px"><a href="/tests/calibration-test/index.html">Calibration experiments</a></p>
+
+<dialog id="step"><h2 id="step-title"></h2><p id="step-text" aria-live="polite"></p><div id="step-buttons"></div></dialog>
+<script type="module" src="./main.ts"></script>
+</body>
+</html>

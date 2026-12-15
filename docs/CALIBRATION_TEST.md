@@ -1,5 +1,8 @@
 # Calibration Test Page — Architecture & Decisions
 
+> To test a phone or a set of headphones, use the guided **Device Check**
+> (`tests/device-check/`, devhistory §AC). This page is for experimenting with algorithms.
+
 ## Purpose
 
 Isolated test bed at `tests/calibration-test/` for measuring round-trip audio latency using 6 algorithms. Independent from the production `LatencyCalibrator` — focused on raw measurement accuracy under real-world conditions (Bluetooth headsets, noise gates, browser quirks, AEC).

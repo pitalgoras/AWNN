@@ -47,7 +47,7 @@ npx vitest run -t "test name"                            # single test by name
 - `src/lib/lyrics*.ts` — lyrics parsing (`lyricsCore`), DOM rendering, formatting; UI in `src/components/LyricsBuilder.tsx`.
 - `src/audio/project/projectIO.ts` — `.awnn` save/load (JSZip).
 - `src/feedback/` + `api/feedback/*.ts` — in-app feedback chat; the `api/` folder is Vercel serverless functions storing JSON in Vercel Blob.
-- `tests/sync-check/run.mjs` is the `npm run test:sync` script. `tests/calibration-test/` and `tests/raw-audio-wizard/` are standalone browser harnesses (own `index.html` + `main.ts`), not vitest suites. The calibration harness is a separate Rollup input in `vite.config.ts`; open via the dev server (e.g. `/tests/calibration-test/index.html`).
+- `tests/sync-check/run.mjs` is the `npm run test:sync` script. `tests/device-check/` is the guided page for testing phones and headphones (in the build, `/tests/device-check/index.html`); its unit checks in `cases.ts` run both in vitest and on the device. `tests/calibration-test/` and `tests/raw-audio-wizard/` are standalone browser harnesses (own `index.html` + `main.ts`), not vitest suites. The calibration harness is a separate Rollup input in `vite.config.ts`; open via the dev server (e.g. `/tests/calibration-test/index.html`).
 
 ### Gotchas
 - Path alias `@/*` maps to the **project root**, not `src/` (use `@/src/...`).
