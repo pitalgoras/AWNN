@@ -6,6 +6,7 @@ import { useStore } from '../store/useStore';
 import { RecordingEngine, RecordingConfig, RecordingCallbacks } from '../audio/recording/RecordingEngine';
 import { MetronomeEngine } from '../audio/metronome/MetronomeEngine';
 import { WelcomeBeep } from '../audio/calibration/WelcomeBeep';
+import { nextBeat, positionAt } from '../audio/time/timeline';
 import { perfLogger } from '../utils/PerformanceLogger';
 
 // Override WaveSurfer.prototype.load to catch unhandled promise rejections globally
@@ -93,7 +94,22 @@ const {
   const secondsPerBar = secondsPerBeat * (timeSignature?.[0] || 4);
 
    
-   // Initialize and update audio engines
+   // Starts the clicks from the transport's own base, so they cannot drift apart from
+  // the tracks. `from` is the first RealTime position that may click.
+  const startClicks = (from: number) => {
+    const mt = multitrackRef.current;
+    const ctx = audioContextRef.current;
+    const metronome = metronomeEngineRef.current;
+    if (!mt || !ctx || !metronome) return;
+    const { bpm, timeSignature } = useStore.getState();
+    const beatsPerBar = timeSignature?.[0] || 4;
+    const base = { ctxTime: mt.startAudioTime, position: mt.startMultitrackTime, rate: mt.getAudioRate() };
+    const { frame, beatIndex } = nextBeat(base, Math.max(from, positionAt(base, ctx.currentTime)), bpm || 120, beatsPerBar, ctx.sampleRate);
+    const framesPerBeat = Math.round(ctx.sampleRate * 60 / (bpm || 120));
+    metronome.startAt(frame, beatIndex, beatsPerBar, [{ bpm: bpm || 120, framesPerBeat }], frame - beatIndex * framesPerBeat);
+  };
+
+  // Initialize and update audio engines
   useEffect(() => {
     // Initialize MetronomeEngine when audioContext is available
     if (audioContextRef.current && !metronomeEngineRef.current) {
@@ -150,12 +166,28 @@ const {
           seekTo(time, allowNegative);
         },
         getStoreState: () => useStore.getState(),
-        onStartMetronome: (nextBeatFrame, beatIndex, beatsPerBar, barTempo, barStartFrame) => {
-          if (metronomeEngineRef.current) {
-            metronomeEngineRef.current.startAt(nextBeatFrame, beatIndex, beatsPerBar, barTempo, barStartFrame);
+        // Synchronous, not through the isPlaying effect: the recorder, the tracks and
+        // the clicks must share this exact start time.
+        onStartPlayback: (startAt) => {
+          const mt = multitrackRef.current;
+          if (!mt) return;
+          mt.setRecordingMode(true);
+          mt.play(startAt);
+          if (useStore.getState().metronomeEnabled) {
+            startClicks(mt.startMultitrackTime);
             recordingMetronomeSyncedRef.current = true;
           }
         },
+        getPlaybackBase: () => {
+          const mt = multitrackRef.current;
+          if (!mt?.isPlaying()) return null;
+          const { bpm, timeSignature } = useStore.getState();
+          const barLength = (60 / (bpm || 120)) * (timeSignature?.[0] || 4);
+          return { ctxTime: mt.startAudioTime, position: mt.startMultitrackTime - barLength, rate: mt.getAudioRate() };
+        },
+        onNoTake: (reason) => useStore.getState().setRecordingNotice(reason === 'before-punch-in'
+          ? 'Nothing recorded: stopped before the count-in ended.'
+          : 'Nothing recorded: no sound came from the microphone.'),
       };
 
       recordingEngineRef.current = new RecordingEngine(config, callbacks);
@@ -689,7 +721,7 @@ const {
           const isPreRolling = state.isRecording || isPreRollingRef.current;
           const clampedUserTime = isPreRolling ? userTime : Math.max(0, userTime);
           
-          if (isPreRollingRef.current && userTime >= 0 && !state.isRecording) {
+          if (isPreRollingRef.current && userTime >= 0) {
             isPreRollingRef.current = false;
           }
           
@@ -1117,47 +1149,7 @@ const {
         recordingMetronomeSyncedRef.current = false;
         return;
       }
-      const ctx = audioContextRef.current;
-      if (!ctx) return;
-      const sr = ctx.sampleRate;
-      const bpmVal = debouncedBpm || 120;
-      const sigVal = debouncedTimeSignature || [4, 4];
-      const beatDuration = 60 / bpmVal;
-      const beatsPerBarVal = sigVal[0];
-
-      // Project time where playback will audibly start
-      const startTime = currentTime;
-      const realTime = startTime + secondsPerBar;
-
-      // Next real time aligned to beat grid (always >= 0)
-      const nextBeatRealTime = Math.ceil(realTime / beatDuration) * beatDuration;
-      const nextBeatProjectTime = nextBeatRealTime - secondsPerBar;
-
-      // Derive AudioContext clock frame from multitrack's startAudioTime + startMultitrackTime
-      // This guarantees metronome and audio tracks share the same timebase — no React effect race.
-      const mt = multitrackRef.current;
-      const startAudioTime = mt?.startAudioTime;
-      const startMultitrackTime = mt?.startMultitrackTime;
-      if (startAudioTime === undefined || startMultitrackTime === undefined) return;
-      const outputLatency = (ctx as AudioContext & { outputLatency?: number }).outputLatency || 0;
-      const nextBeatCtxTime = startAudioTime + outputLatency + (nextBeatRealTime - startMultitrackTime);
-      const nextBeatFrame = Math.round(nextBeatCtxTime * sr);
-
-      // Beat index on the grid (0 = downbeat of bar 1)
-      const totalBeats = Math.round(nextBeatRealTime / beatDuration);
-      const beatIndex = totalBeats % beatsPerBarVal;
-      const barIndex = Math.floor(totalBeats / beatsPerBarVal);
-
-      // Bar 0 origin frame in AudioContext clock
-      const bar0ProjectTime = barIndex * beatsPerBarVal * beatDuration;
-      const bar0CtxTime = nextBeatCtxTime - (nextBeatProjectTime - bar0ProjectTime);
-      const barStartFrame = Math.round(bar0CtxTime * sr);
-
-      // Per-bar tempo array (single entry for now, extensible for tempo map)
-      const framesPerBeat = Math.round(sr * 60 / bpmVal);
-      const barTempo = [{ bpm: bpmVal, framesPerBeat }];
-
-      metronomeEngineRef.current.startAt(nextBeatFrame, beatIndex, beatsPerBarVal, barTempo, barStartFrame);
+      startClicks(currentTime + secondsPerBar);
     } else {
       metronomeEngineRef.current.updateConfig({ isPlaying: false });
     }
@@ -1243,43 +1235,8 @@ const {
       console.error('Seek error:', err);
     }
 
-    // Update multitrack sync base times after seek so metronome stays aligned
-    const ctx = audioContextRef.current;
-    const isPlayingNow = useStore.getState().isPlaying;
-    if (isPlayingNow && ctx) {
-      multitrackRef.current.startAudioTime = ctx.currentTime;
-      multitrackRef.current.startMultitrackTime = realTime;
-    }
-
-    // Re-align metronome on seek during playback using the same timebase as initial sync
-    if (metronomeEnabled && metronomeEngineRef.current && isPlayingNow && ctx) {
-      const sr = ctx.sampleRate;
-      const bpmVal = bpm || 120;
-      const sigVal = timeSignature || [4, 4];
-      const beatDuration = 60 / bpmVal;
-      const beatsPerBarVal = sigVal[0];
-
-      const seekRealTime = finalUserTime + secondsPerBar;
-      const nextBeatRealTime = Math.ceil(seekRealTime / beatDuration) * beatDuration;
-      const nextBeatProjectTime = nextBeatRealTime - secondsPerBar;
-
-      const outputLatency = (ctx as AudioContext & { outputLatency?: number }).outputLatency || 0;
-      const nextBeatCtxTime = multitrackRef.current.startAudioTime + outputLatency + (nextBeatRealTime - multitrackRef.current.startMultitrackTime);
-      const nextBeatFrame = Math.round(nextBeatCtxTime * sr);
-
-      const totalBeats = Math.round(nextBeatRealTime / beatDuration);
-      const beatIndex = totalBeats % beatsPerBarVal;
-      const barIndex = Math.floor(totalBeats / beatsPerBarVal);
-
-      const bar0ProjectTime = barIndex * beatsPerBarVal * beatDuration;
-      const bar0CtxTime = nextBeatCtxTime - (nextBeatProjectTime - bar0ProjectTime);
-      const barStartFrame = Math.round(bar0CtxTime * sr);
-
-      const framesPerBeat = Math.round(sr * 60 / bpmVal);
-      const barTempo = [{ bpm: bpmVal, framesPerBeat }];
-
-      metronomeEngineRef.current.startAt(nextBeatFrame, beatIndex, beatsPerBarVal, barTempo, barStartFrame);
-    }
+    // setTime() has moved the transport's base; re-align the clicks to it.
+    if (metronomeEnabled && useStore.getState().isPlaying) startClicks(realTime);
   }, [bpm, timeSignature, setCurrentTime, metronomeEnabled]);
 
   const startRecording = useCallback(async (trackId: string) => {

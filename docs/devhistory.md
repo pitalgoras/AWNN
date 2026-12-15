@@ -1503,3 +1503,36 @@ Commits `0c93bc4`, `e2aece8`, `d0b0ef2`, `912d6e9`, `a0d882f`, `9921d91`. Curren
 Unit tests (88), plus scripted headless Chromium. Cursor movement, typing and Enter were run on a test page
 with the editor's text code; the top bar and the toolbar, menu and hint were run in the built app at 360–1440 px.
 Not scripted: Firefox, and real phones with an on-screen keyboard.
+
+## AB. One Start Time for Tracks, Clicks and Recordings (2026-12-15)
+
+### Problem (measured in headless Chromium, output latency ≈ 320 ms)
+| Case | Error | Cause |
+|---|---|---|
+| Normal play | clicks late by the full output latency | `outputLatency` was added to the click times, not to the tracks |
+| Record from stopped | clip and clicks 7–39 ms off, different each take | the recorder assumed playback started after `startupDelay` (150 ms); it really started in a React effect, at its own `currentTime + 0.1` |
+| Record while playing | clip 508–577 ms early | punch-in read from the store (≤ 100 ms old, output latency subtracted) while capture was anchored 150 ms later |
+| Record during the count-in of playback | clip ≈ 950 ms late | same, with the position clamped to 0 |
+| Stop during the count-in | empty take, no message | nothing had reached the punch-in |
+
+### Fix
+- `src/audio/time/timeline.ts`: a `TimelineBase` (AudioContext time ↔ position) and the few formulas that use it.
+- `RecordingEngine` picks `startAt` and hands it to `onStartPlayback`, which starts tracks and clicks synchronously. Punch-ins during playback use the transport's base.
+- The metronome uses the base without `outputLatency`, on play, seek and record.
+- The worklet reports `firstFrame` and `stoppedFrame`: short heads no longer shift the clip, and a stop before the punch-in is "no take" with a message.
+- Pausing after a recording that began in the count-in of playback keeps the take (it was cancelled).
+
+### About `SINGLE_CLOCK_MIGRATION.md`
+Its principle is now in place, by another route. Do not implement its Layer 1–2 as written: latching
+the worklet's start when Record is pressed would put clips recorded with a count-in about one bar late.
+Its explanation of the empty take (clock divergence) was also wrong, see the table.
+
+### How it was checked
+`npm run test:sync` (`tests/sync-check/run.mjs`): the old build fails 18 checks, the new one none. It feeds
+the app's output back as the microphone, so it also finds the recorded clicks inside the clips: the same
+place within 2 ms for every way of recording. Not checked on real devices or Firefox. Clips recorded before
+this change keep their position, and calibrations or extra offsets tuned by ear should be redone.
+
+### Open
+- Seeking during playback: jumps under 0.3 s may not move the audio, and clips still ahead may keep their old start (read in the code, not tested).
+- Calibration: one automatic test plus claps, results saved per device.

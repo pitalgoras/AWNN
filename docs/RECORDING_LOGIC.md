@@ -1,8 +1,8 @@
 # Recording Logic & Features
 
-> **Status (reconciled with code 2026-11-30):** describes the *current* implementation
-> (devhistory §V — absolute `recordingStartFrame` + `timeError` reconciliation).
-> The planned replacement is in `SINGLE_CLOCK_MIGRATION.md`.
+> **Status (2026-12-15):** describes the current implementation: one start time shared by
+> tracks, metronome and recorder (devhistory §AB, `src/audio/time/timeline.ts`).
+> *(Past: §V, absolute `recordingStartFrame` from an estimated `startupDelay` + `timeError`.)*
 > Earlier designs (MediaRecorder, `performanceStartFrame`, relative `frameOffset`,
 > `HW_COMP_MS = 171`, 1.0 s head default) are in `ARCHITECTURE_HISTORY.md`.
 
@@ -17,7 +17,7 @@
 | **Head** | Audio already in the rolling buffer before the definitive recording starts (last `headLength` seconds before `_recordingStartFrame`). Played back as part of the clip. |
 | **Pre-roll** | 1 bar of PLAYBACK before punch-in (count-in). Affects playback/seek timing, NOT capture. Modes: `always`, `recording only`, `none`. Forced to `none` when Record is pressed while already playing. |
 | **`recordingStartFrame`** | Absolute AudioContext frame where definitive capture begins, computed on the main thread and sent in `START_RECORDING`. Stored on the phrase as `anchoredFrame` / `originalAnchoredFrame`. |
-| **`startupDelayMs`** | Estimated delay (default 150 ms) between `onSetIsPlaying(true)` and audible playback start. Dangerous Settings. |
+| **`startupDelayMs`** | How far ahead playback is scheduled when recording starts from stopped (default 150 ms, min 50). It does not affect placement. *(Past: an estimate of when playback would start, used as if it were exact.)* Dangerous Settings. |
 | **`bufferSafetyMs`** | Extra wait (default 100 ms) before recording from a stopped transport with pre-roll `none`, so the rolling buffer holds a full head. Dangerous Settings. |
 | **`headLength`** | Per-clip head length, 0–1 s, store default **0.5 s**. Editable per clip in `TakeBar`. |
 
@@ -25,19 +25,21 @@
 
 ## Recording Flow (`RecordingEngine.startRecording`)
 
-1. **Punch-in time.** If playing: `punchInUserTime = store.currentTime` (playhead). If stopped: `max(0, store.currentTime)`. Recording is refused if `punchInUserTime < 0`.
+1. **Punch-in time.** If stopped: `max(0, store.currentTime)`. If playing: decided in step 5. *(Past: `store.currentTime` in both cases. While playing that is up to 100 ms old and has output latency subtracted, so clips landed early.)*
 2. **Stream / worklet.** `initStream()` → `initAudioWorklet()` on first use (resume AudioContext **before** creating the `AudioWorkletNode` — Chrome doesn't wire the port on a suspended context).
 3. **Prime the buffer.** Stopped + pre-roll `none`: wait `headLength + bufferSafety` before continuing.
 4. **Seek.** `recordStartUserTime = punchInUserTime − secondsPerBar` when pre-roll is active, else `punchInUserTime`. Seek there only if not already playing.
-5. **Anchor.**
+5. **Anchor.** All times are AudioContext times.
    ```
-   audioCtxNow         = audioContext.currentTime
-   preRollOffset       = max(0, punchInUserTime − recordStartUserTime)
-   recordingStartFrame = round((audioCtxNow + startupDelay + preRollOffset) × sampleRate)
-   postMessage(START_RECORDING { recordingStartFrame, headLength, sessionId })
+   stopped:  startAt     = audioContext.currentTime + startupDelay
+             punchInTime = startAt + (punchInUserTime − recordStartUserTime)
+   playing:  position    = transport base applied to audioContext.currentTime
+             punchInUserTime = max(0, position)      // Bar 1 if pressed during the count-in
+             punchInTime     = when the transport reaches punchInUserTime
+   postMessage(START_RECORDING { recordingStartFrame: round(punchInTime × sampleRate), headLength, sessionId })
    ```
-6. **Metronome.** When starting from stopped, the metronome is started inline from the same `audioContext.currentTime` snapshot (`onStartMetronome` → `START_AT`), not from a React effect.
-7. **Start transport.** `onSetIsPlaying(true)`, `onSetIsRecording(true)`.
+6. **Start transport** (stopped only). `onStartPlayback(startAt)` synchronously calls `multitrack.play(startAt)` and starts the clicks from the same base. *(Past: playback started later, in a React effect, at its own `currentTime + 0.1`.)*
+7. `onSetIsPlaying(true)`, `onSetIsRecording(true)`.
 
 ### Worklet (`public/worklets/recorder.worklet.js`)
 - `START_RECORDING`: `_recordingStartFrame = recordingStartFrame` (falls back to the worklet's `currentTime × sampleRate`), `_anchoredFrame = _recordingStartFrame`, `_headLength = headLength`.
@@ -60,18 +62,24 @@
    | Cached profile with capture-time latencies (preferred) | `browserLatencyMs + (totalRoundtripMs − captureBrowserMs) + extraLatencyMs` |
    | Legacy cached profile | `totalRoundtripMs + extraLatencyMs` |
    | No profile | `browserLatencyMs + defaultHWCompMs(outputLatencyMs) + extraLatencyMs`, where `defaultHWCompMs = outputLatency === 0 ? 60 : round(1.25 × outputLatencyMs)` |
-3. **Clock reconciliation**:
+3. **Placement** (`clipStart()`):
    ```
-   expectedStart = recordingStartCtxTime + startupDelay + preRollOffset
-   actualStart   = anchoredFrame / sampleRate
-   timeError     = actualStart − expectedStart
-   startPos      = (punchInUserTime + timeError) − headLength − latencyCompMs / 1000
+   head     = (anchoredFrame − firstFrame) / sampleRate   // what was really captured
+   startPos = punchInUserTime − head − latencyCompMs / 1000
    ```
-   Because the worklet adopts the main-thread frame verbatim, `timeError` is ≈ 0 in practice — the estimated `startupDelay` is never actually measured. This is one motivation for `SINGLE_CLOCK_MIGRATION.md`.
+   *(Past: `(punchInUserTime + timeError) − headLength − latencyComp`, where `timeError` was always ≈ 0.)*
 4. Build `AudioBuffer`, pre-compute peaks, create WAV blob/URL, `onAddPhrase({ startPosition: startPos, headLength, anchoredFrame, originalAnchoredFrame, … })`.
 
-### Known issue — pause during recording
-If `START_RECORDING` is processed by the worklet after `recordingStartFrame` has already passed (or the frames are otherwise misaligned), `_flush()` can classify every chunk as older than `headCutoffFrame` and return `totalLength: 0`. The `cleanup()` safety net prevents a stuck record state, but the take is lost. Root-cause fix: `SINGLE_CLOCK_MIGRATION.md` (worklet latches its own start frame).
+### Stopping before the punch-in
+Stopping during the count-in means nothing has been recorded yet: the worklet reports
+`stoppedFrame ≤ anchoredFrame`, no clip is made, and `RecordingNotice` says so.
+*(Past: described as a clock misalignment that made `_flush()` drop every chunk. Measured on
+2026-12-15: it was this case. `recordingStartFrame` was still in the future, so all chunks were
+older than `headCutoffFrame`.)*
+
+### Checking it
+`npm run test:sync` builds the app, runs it in headless Chromium and fails if tracks, clicks and
+clips disagree by more than 1 ms. `timeline.test.ts` covers the arithmetic in `npm run test`.
 
 ---
 

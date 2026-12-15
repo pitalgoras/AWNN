@@ -15,6 +15,7 @@ npm run dev        # Vite dev server
 npm run build      # tsc && vite build  (type-check first, then bundle)
 npm run lint       # eslint . --fix
 npm run test       # vitest run (all tests)
+npm run test:sync  # build + headless Chromium: tracks, clicks and clips in sync (local only, not in CI)
 npx vitest run src/audio/recording/buffer-core.test.ts   # single test file
 npx vitest run -t "test name"                            # single test by name
 ```
@@ -39,14 +40,14 @@ npx vitest run -t "test name"                            # single test by name
   - `src/lib/audio/LatencyCalibrator.ts` / `src/audio/calibration/` ↔ `calibration.worklet.js`
 - `src/audio/recording/buffer-core.ts` is a pure-TS mirror of the recorder worklet's buffer/flush logic so it can be unit-tested. If you change the flush/head-cutoff logic in `recorder.worklet.js`, keep `buffer-core.ts` and its test in sync.
 - **Two timelines:** *UserTime* (what the UI shows, Bar 1 = 0, pre-roll bar negative; phrase `startPosition` is stored in it) and engine *RealTime* = UserTime + `secondsPerBar`. Mixing them up is the classic sync bug in this codebase.
-- **Recording anchor (current, devhistory §V):** the main thread sends an absolute `recordingStartFrame` in `START_RECORDING`; at stop, `startPos = punchInUserTime + timeError − headLength − latencyCompMs/1000`. Latency comp reads `outputLatency`/`baseLatency` directly from the AudioContext at stop time, plus a cached per-device profile delta or the `defaultHWCompMs()` heuristic. Full flow: `docs/RECORDING_LOGIC.md`.
-- **Planned, not implemented:** `docs/SINGLE_CLOCK_MIGRATION.md` (worklet latches its own start frame) — the fix for empty takes when pausing early in a recording. Don't describe it as done.
+- **One start time (current, devhistory §AB):** `src/audio/time/timeline.ts`. `RecordingEngine` picks one AudioContext start time for tracks, metronome and recorder; punch-ins during playback use the transport's base, never the store's `currentTime`. At stop, `startPos = punchInUserTime − captured head − latencyCompMs/1000`. Latency comp reads `outputLatency`/`baseLatency` directly from the AudioContext at stop time, plus a cached per-device profile delta or the `defaultHWCompMs()` heuristic. Full flow: `docs/RECORDING_LOGIC.md`.
+- `docs/SINGLE_CLOCK_MIGRATION.md` is a superseded plan: do not implement its Layers 1–2 (clips with a count-in would land a bar late).
 
 ### Other parts
 - `src/lib/lyrics*.ts` — lyrics parsing (`lyricsCore`), DOM rendering, formatting; UI in `src/components/LyricsBuilder.tsx`.
 - `src/audio/project/projectIO.ts` — `.awnn` save/load (JSZip).
 - `src/feedback/` + `api/feedback/*.ts` — in-app feedback chat; the `api/` folder is Vercel serverless functions storing JSON in Vercel Blob.
-- `tests/calibration-test/` and `tests/raw-audio-wizard/` are standalone browser harnesses (own `index.html` + `main.ts`), not vitest suites. The calibration harness is a separate Rollup input in `vite.config.ts`; open via the dev server (e.g. `/tests/calibration-test/index.html`).
+- `tests/sync-check/run.mjs` is the `npm run test:sync` script. `tests/calibration-test/` and `tests/raw-audio-wizard/` are standalone browser harnesses (own `index.html` + `main.ts`), not vitest suites. The calibration harness is a separate Rollup input in `vite.config.ts`; open via the dev server (e.g. `/tests/calibration-test/index.html`).
 
 ### Gotchas
 - Path alias `@/*` maps to the **project root**, not `src/` (use `@/src/...`).
@@ -54,7 +55,7 @@ npx vitest run -t "test name"                            # single test by name
 - Known stubs: `getMultitrackTime` / `seekTo` in `useStore.ts` are stubs/undefined; `undoAndReRecord` and `lastRecordingRef` in `useAudioEngine.ts` are dead exports.
 
 ## Docs
-Design/spec docs live in `docs/`: `SPECS.md`, `FEATURES.md`, `AUDIO_LOGIC_SPECS.md`, `RECORDING_LOGIC.md` (current recording flow), `SINGLE_CLOCK_MIGRATION.md` (planned), `CALIBRATION_TEST.md`, `devhistory.md` (chronological decisions).
+Design/spec docs live in `docs/`: `SPECS.md`, `FEATURES.md`, `AUDIO_LOGIC_SPECS.md`, `RECORDING_LOGIC.md` (current recording flow), `SINGLE_CLOCK_MIGRATION.md` (superseded plan), `CALIBRATION_TEST.md`, `devhistory.md` (chronological decisions).
 - Superseded designs and past defaults (MediaRecorder, `frameOffset`, `HW_COMP_MS = 171`, `headLength` 1.0 s, Base64 `.awnn`, inch breakpoints, …) are collected in `docs/ARCHITECTURE_HISTORY.md`. When the docs change behaviour, keep the old version as a *(Past: …)* note or move it there rather than deleting it.
 - `ADAPTIVE_UI_CRITERIA.md` — layout criteria for toolbars and palettes: the first section is in force, the rest is mostly history.
 - `LYRICS_VOICING_WORKFLOW.md` — lyrics voicing UX (one-use voice buttons, start panel, undo, eraser); time anchoring is deferred there.

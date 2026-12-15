@@ -138,6 +138,8 @@ class RecorderWorkletProcessor extends AudioWorkletProcessor {
           audioData: flushed[0],
           anchoredFrame: flushed[1],
           rollingOffset: flushed[2],
+          firstFrame: flushed[3], // frame of the first sample in audioData
+          stoppedFrame: currentFrame + 128,
           sessionId: this._sessionId,
         });
       }
@@ -159,6 +161,7 @@ class RecorderWorkletProcessor extends AudioWorkletProcessor {
     // followed by all data from _recordingStartFrame onward.
     const allChunks = [];
     let rollingOffset = 0;
+    let firstFrame = null;
     const recordStartFrame = this._recordingStartFrame;
     const headCutoffFrame = recordStartFrame - Math.floor(this._headLength * sampleRate);
 
@@ -177,16 +180,19 @@ class RecorderWorkletProcessor extends AudioWorkletProcessor {
           // Partial overlap with head window — trim front
           const offset = headCutoffFrame - chunk.frame;
           if (offset > 0 && offset < chunk.data.length) {
+            firstFrame ??= headCutoffFrame;
             allChunks.push(chunk.data.subarray(offset));
             rollingOffset += chunk.data.length - offset;
           }
         } else {
           // Fully within head window
+          firstFrame ??= chunk.frame;
           allChunks.push(chunk.data);
           rollingOffset += chunk.data.length;
         }
       } else {
         // This chunk is part of the definitive recording (at/after recordStartFrame)
+        firstFrame ??= chunk.frame;
         allChunks.push(chunk.data);
       }
     }
@@ -211,7 +217,7 @@ class RecorderWorkletProcessor extends AudioWorkletProcessor {
       sessionPushCount: this._sessionPushCount,
     });
     this._rollingBuffer = [];
-    return [result, returnAnchorFrame, rollingOffset];
+    return [result, returnAnchorFrame, rollingOffset, firstFrame ?? returnAnchorFrame];
   }
 }
 

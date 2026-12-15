@@ -7,6 +7,7 @@
   */
 import { audioBufferToWav } from '../processing/audioBufferToWav';
 import { calculatePeaksAsync } from '../processing/audioUtils';
+import { clipStart, punchInWhilePlaying, type TimelineBase } from '../time/timeline';
 import { perfLogger } from '../../utils/PerformanceLogger';
 import type { DeviceLatencyProfile } from '../../store/useStore';
 
@@ -21,7 +22,7 @@ export interface RecordingConfig {
   isPlaying: boolean;
   currentTime: number;
   headLength: number; // Rolling buffer head length
-  startupDelayMs: number; // Estimated ms between onSetIsPlaying and actual playback start
+  startupDelayMs: number; // How far ahead playback is scheduled when recording starts from stopped
   bufferSafetyMs: number; // Extra ms wait to ensure buffer is populated
   audioContextRef: React.RefObject<AudioContext | null>;
   // AudioWorklet is mandatory - no useAudioWorklet option
@@ -41,7 +42,12 @@ export interface RecordingCallbacks {
   onAddPhrase: (trackId: string, phrase: any) => void;
   onSeekTo: (time: number, allowNegative?: boolean) => void;
   getStoreState: () => any;
-  onStartMetronome?: (nextBeatFrame: number, beatIndex: number, beatsPerBar: number, barTempo: Array<{bpm: number, framesPerBeat: number}>, barStartFrame: number) => void;
+  /** Start tracks and metronome so that the current position is rendered at `startAt` (AudioContext time). */
+  onStartPlayback: (startAt: number) => void;
+  /** The running transport's base in UserTime, or null when it is not playing. */
+  getPlaybackBase: () => TimelineBase | null;
+  /** Recording ended without a clip. */
+  onNoTake: (reason: 'before-punch-in' | 'no-audio') => void;
 }
 
 export class RecordingEngine {
@@ -52,14 +58,8 @@ export class RecordingEngine {
   private continuousMicStream: MediaStream | null = null;
   private recordingCancelled = false;
   private activeTrackId: string | null = null;
-  private punchInTime = 0;
   private punchInUserTime = 0; // User Time where user pressed Record (for clip startPos)
-  private recordingStartTransportTime = 0;
-  private expectedPreRoll = 0;
   private recordingSessionId = 0;
-  private recordingStartCtxTime = 0; // AudioContext.currentTime when START_RECORDING was sent
-  private recordingStartDelay = 0;   // startupDelay used for this recording
-  private recordingPreRollOffset = 0; // preRollOffset in seconds used for this recording
 
   // Idle timer: releases mic resources after 15s of inactivity
   private stopTimer: ReturnType<typeof setTimeout> | null = null;
@@ -72,7 +72,6 @@ export class RecordingEngine {
   // AudioWorklet recording (shared clock with playback)
   private audioWorkletNode: AudioWorkletNode | null = null;
   private mediaStreamSource: MediaStreamAudioSourceNode | null = null;
-  private audioWorkletStartTime = 0;
 
   constructor(config: RecordingConfig, callbacks: RecordingCallbacks) {
     this.config = config;
@@ -265,9 +264,7 @@ export class RecordingEngine {
       // Handle messages from AudioWorklet
       this.audioWorkletNode.port.onmessage = (e) => {
         const data = e.data;
-        if (data.type === 'RECORDING_STARTED') {
-          this.audioWorkletStartTime = data.startTime;
-        } else if (data.type === 'RECORDING_STOPPED') {
+        if (data.type === 'RECORDING_STOPPED') {
           console.warn('[ENGINE] RECORDING_STOPPED received', { sessionId: data.sessionId, curSession: this.recordingSessionId, cancelled: this.recordingCancelled, audioLen: data.audioData?.length });
           // Session ID check — discard stale messages from previous recordings
           if (data.sessionId !== undefined && data.sessionId !== this.recordingSessionId) {
@@ -281,7 +278,7 @@ export class RecordingEngine {
             this.callbacks.onSetIsRecording(false);
           } else {
             // Pass audio data directly (no race condition)
-            this.handleAudioWorkletStop(data.audioData, data.anchoredFrame);
+            this.handleAudioWorkletStop(data.audioData, data.anchoredFrame, data.firstFrame, data.stoppedFrame);
           }
         } else if (data.type === 'DEBUG') {
           console.log('AudioWorklet DEBUG:', data);
@@ -310,15 +307,19 @@ export class RecordingEngine {
   }
 
   // Handle AudioWorklet recording stop (shared clock with playback)
-  private async handleAudioWorkletStop(audioData?: Float32Array, anchoredFrame?: number): Promise<void> {
+  private async handleAudioWorkletStop(audioData: Float32Array | undefined, anchoredFrame: number, firstFrame: number, stoppedFrame: number): Promise<void> {
     const cleanup = () => {
       this.activeTrackId = null;
       this.callbacks.onSetIsRecording(false);
     };
 
-    if (!audioData || audioData.length === 0) {
-      console.warn('[ENGINE] handleAudioWorkletStop: no data received — cleaning up');
+    // Stopped during the count-in: there may be some head audio, but no take.
+    const beforePunchIn = stoppedFrame <= anchoredFrame;
+    if (beforePunchIn || !audioData || audioData.length === 0) {
+      console.warn('[ENGINE] handleAudioWorkletStop: no take —', beforePunchIn ? 'stopped before the punch-in' : 'no data received');
       cleanup();
+      this.scheduleStopPlayback();
+      this.callbacks.onNoTake(beforePunchIn ? 'before-punch-in' : 'no-audio');
       return;
     }
 
@@ -375,15 +376,10 @@ export class RecordingEngine {
       const HW_COMP_MS = defaultHWCompMs(outputLatencyMs);
       latencyCompMs = browserLatencyMs + HW_COMP_MS + (this.config.extraLatencyMs || 0);
     }
-    // Reconcile clock domains: the worklet's anchoredFrame is the actual
-    // AudioContext frame where definitive recording started. Compare it to
-    // the expected start time to correct for startup delay inaccuracy and
-    // quantum boundary skew (0-128 frames ~ 0-2.9ms).
-    const expectedStartAudioTime = this.recordingStartCtxTime + this.recordingStartDelay + this.recordingPreRollOffset;
-    const actualStartAudioTime = anchoredFrame !== undefined ? anchoredFrame / sampleRate : expectedStartAudioTime;
-    const timeError = actualStartAudioTime - expectedStartAudioTime;
-    const actualPunchInUserTime = this.punchInUserTime + timeError;
-    const startPos = actualPunchInUserTime - this.headLength - latencyCompMs / 1000;
+    // The audio that was actually captured before the punch-in: shorter than
+    // requested if the microphone had only just been opened.
+    const headLength = Math.max(0, (anchoredFrame - firstFrame) / sampleRate);
+    const startPos = clipStart(this.punchInUserTime, anchoredFrame, firstFrame, sampleRate, latencyCompMs);
 
     // Pre-calculate peaks
     let peaks: number[][] | undefined;
@@ -405,7 +401,7 @@ export class RecordingEngine {
       outputLatencyMs,
       baseLatencyMs,
       extraLatencyMs: this.config.extraLatencyMs,
-      headLength: this.headLength,
+      headLength,
       anchoredFrame,
       ctxTimeAtStop: ctxTimeNow,
       secondsPerBar,
@@ -420,7 +416,7 @@ export class RecordingEngine {
       peaks: peaks,
       startPosition: startPos,
       originalStartPosition: startPos,
-      headLength: this.headLength,
+      headLength,
       anchoredFrame: anchoredFrame,
       originalAnchoredFrame: anchoredFrame,
       duration: audioBuffer.duration,
@@ -445,17 +441,9 @@ export class RecordingEngine {
       const secondsPerBeat = 1 / beatsPerSecond;
       const secondsPerBar = secondsPerBeat * this.config.timeSignature[0];
       
-      let punchInUserTime: number;
-      
-      if (isCurrentlyPlaying) {
-        // Playing: use store currentTime (multitrack playhead position)
-        // NOT audioCtx.currentTime — that's the AudioContext wall clock
-        // which diverges from the timeline the longer the AudioContext runs.
-        punchInUserTime = Math.max(0, storeState?.currentTime || 0);
-      } else {
-        // Stopped: use store currentTime (playhead position)
-        punchInUserTime = Math.max(0, storeState?.currentTime || 0);
-      }
+      // From a stopped transport: the playhead. While playing, this is replaced below
+      // by the position at the moment recording starts.
+      let punchInUserTime = Math.max(0, storeState?.currentTime || 0);
 
       const currentTime = punchInUserTime; // For compatibility with rest of function
 
@@ -485,14 +473,11 @@ export class RecordingEngine {
         return;
       }
 
-      // Store punchInUserTime for clip startPos
-      this.punchInUserTime = punchInUserTime;
-
       // Set activeTrackId early so stop handlers can reference it
       this.activeTrackId = trackId;
 
       // Named constants from config (Advanced / Dangerous Settings)
-      const startupDelay = (this.config.startupDelayMs || 150) / 1000;
+      const startLead = Math.max(50, this.config.startupDelayMs || 150) / 1000;
       const bufferSafety = (this.config.bufferSafetyMs || 100) / 1000;
 
       // For "none" + not playing: prime the buffer (wait for rolling buffer to accumulate head audio)
@@ -506,16 +491,13 @@ export class RecordingEngine {
 
       // Seek to pre-roll start (allow negative user time for pre-roll)
       // Only seek if we are NOT already playing (to avoid interrupting playback)
-      if (!isCurrentlyPlaying) {
+      const base = isCurrentlyPlaying ? this.callbacks.getPlaybackBase() : null;
+      if (!base) {
         this.callbacks.onSeekTo(recordStartUserTime, true);
       }
 
-      this.recordingStartTransportTime = recordStartUserTime;
-      this.expectedPreRoll = effectivePreRollMode !== 'none' ? secondsPerBar : 0;
-      this.punchInTime = performance.now();
-this.recordingCancelled = false;
+      this.recordingCancelled = false;
 
-      // Coordinated start time for perfect sync
       const audioContext = this.config.audioContextRef?.current;
       if (!audioContext) throw new Error('AudioContext not initialized');
 
@@ -523,54 +505,29 @@ this.recordingCancelled = false;
         throw new Error('AudioWorklet not initialized. This should not happen.');
       }
 
-      // Send absolute recordingStartFrame instead of relative frameOffset.
-      // Capturing audioCtxNow here enables clock-domain reconciliation at stop time.
-      const audioCtxNow = audioContext.currentTime;
-      const preRollOffset = Math.max(0, punchInUserTime - recordStartUserTime);
-      const recordingStartFrame = Math.round((audioCtxNow + startupDelay + preRollOffset) * audioContext.sampleRate);
-      this.recordingStartCtxTime = audioCtxNow;
-      this.recordingStartDelay = startupDelay;
-      this.recordingPreRollOffset = preRollOffset;
+      // One start time for tracks, metronome and recorder (see audio/time/timeline.ts).
+      let startAt = 0;
+      let punchInCtxTime: number;
+      if (base) {
+        // NOT the store's currentTime: that is up to 100 ms old and shows what is
+        // heard, not what is being rendered.
+        const punchIn = punchInWhilePlaying(base, audioContext.currentTime);
+        punchInUserTime = punchIn.position;
+        punchInCtxTime = punchIn.ctxTime;
+      } else {
+        startAt = audioContext.currentTime + startLead;
+        punchInCtxTime = startAt + (punchInUserTime - recordStartUserTime);
+      }
+      this.punchInUserTime = punchInUserTime;
+
       this.audioWorkletNode.port.postMessage({
         type: 'START_RECORDING',
-        recordingStartFrame,
+        recordingStartFrame: Math.round(punchInCtxTime * audioContext.sampleRate),
         headLength: this.headLength,
         sessionId: currentSessionId,
       });
 
-      // Sync metronome start to the same AudioContext timebase as the recording
-      if (!isCurrentlyPlaying && this.callbacks.onStartMetronome) {
-        const sr = audioContext.sampleRate;
-        const beatDuration = 60 / (this.config.bpm || 120);
-        const beatsPerBarVal = this.config.timeSignature?.[0] || 4;
-        const secondsPerBarVal = beatDuration * beatsPerBarVal;
-
-        const metStartTime = recordStartUserTime;
-        const metRealTime = metStartTime + secondsPerBarVal;
-        const nextBeatRealTime = Math.ceil(metRealTime / beatDuration) * beatDuration;
-        const nextBeatProjectTime = nextBeatRealTime - secondsPerBarVal;
-        const nextBeatCtxTime = audioContext.currentTime + startupDelay + (nextBeatProjectTime - metStartTime);
-        const nextBeatFrame = Math.round(nextBeatCtxTime * sr);
-        const totalBeats = Math.round(nextBeatRealTime / beatDuration);
-        const beatIndex = totalBeats % beatsPerBarVal;
-        const barIndex = Math.floor(totalBeats / beatsPerBarVal);
-        const bar0ProjectTime = barIndex * beatsPerBarVal * beatDuration;
-        const bar0CtxTime = nextBeatCtxTime - (nextBeatProjectTime - bar0ProjectTime);
-        const barStartFrame = Math.round(bar0CtxTime * sr);
-        const framesPerBeat = Math.round(sr * beatDuration);
-        const barTempo = [{ bpm: this.config.bpm || 120, framesPerBeat }];
-
-        this.callbacks.onStartMetronome(nextBeatFrame, beatIndex, beatsPerBarVal, barTempo, barStartFrame);
-      }
-
-      const recorderStartCtxTime = audioContext.currentTime;
-      const playbackStartCtxTime = recorderStartCtxTime + startupDelay;
-      const startDelay = playbackStartCtxTime - recorderStartCtxTime;
-
-      // Store the expected pre-roll duration (1 bar + the start delay)
-      this.expectedPreRoll = (effectivePreRollMode !== 'none' ? secondsPerBar : 0) + startDelay;
-
-      // Start Playback
+      if (!base) this.callbacks.onStartPlayback(startAt);
       this.callbacks.onSetIsPlaying(true);
       this.callbacks.onSetIsRecording(true);
       

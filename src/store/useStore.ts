@@ -140,6 +140,8 @@ interface AppState {
   preRollMode: 'always' | 'recording' | 'none';
   waveformQuality: 'low' | 'medium' | 'high';
   isReady: boolean;
+  /** Short message after a recording that left no clip. */
+  recordingNotice: string | null;
   deviceChangeNotif: { deviceFingerprint: string; timestamp: number; outputLatencyMs: number; baseLatencyMs: number } | null;
 
   // Responsive Layout State
@@ -193,6 +195,7 @@ interface AppState {
   setPreRollMode: (mode: 'always' | 'recording' | 'none') => void;
   setWaveformQuality: (quality: 'low' | 'medium' | 'high') => void;
   setIsReady: (isReady: boolean) => void;
+  setRecordingNotice: (notice: string | null) => void;
   setDeviceChangeNotif: (notif: { deviceFingerprint: string; timestamp: number; outputLatencyMs: number; baseLatencyMs: number } | null) => void;
   setResponsiveLayout: (layout: { trackHeight: number, metronomeHeight: number, sidebarWidth: number }) => void;
   setSampleRate: (rate: number) => void;
@@ -292,6 +295,7 @@ const defaultSettings = {
   outputLatencyMs: 0,
   baseLatencyMs: 0,
   deviceLatencyCache: {},
+  recordingNotice: null,
   deviceChangeNotif: null,
   // Configurable button sizes (CSS pixels)
   smallBtnSize: 36,
@@ -466,6 +470,7 @@ export const useStore = create<AppState>()(
         setPreRollMode: (mode) => set({ preRollMode: mode }),
         setWaveformQuality: (quality) => set({ waveformQuality: quality }),
         setIsReady: (isReady) => set({ isReady }),
+        setRecordingNotice: (notice) => set({ recordingNotice: notice }),
         setDeviceChangeNotif: (notif) => set({ deviceChangeNotif: notif }),
         setResponsiveLayout: (layout) => set(layout),
         setToolbarProposal: (toolbarProposal) => set({ toolbarProposal }),

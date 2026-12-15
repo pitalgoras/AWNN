@@ -23,6 +23,7 @@ import { TrackBar } from './components/TrackBar';
 import { exportProject, importProject } from './audio/project/projectIO';
 
 import { TransportTimeDisplay } from './components/TransportTimeDisplay';
+import { RecordingNotice } from './components/RecordingNotice';
 import { DeviceChangeBanner } from './components/DeviceChangeBanner';
 import { VisualCalibrationModal } from './components/modals/VisualCalibrationModal';
 import { ConfirmModal } from './components/modals/ConfirmModal';
@@ -1189,7 +1190,7 @@ export default function App() {
           <div className="flex items-center justify-between p-3 bg-zinc-800/30 rounded border border-red-900/30">
             <div className="pr-4">
               <div className="text-sm font-bold text-zinc-100">Startup Delay</div>
-              <div className="text-[10px] text-zinc-500 mt-1 leading-tight">Estimated time (ms) between play start and actual audio context running. Higher = safer but slower.</div>
+              <div className="text-[10px] text-zinc-500 mt-1 leading-tight">How far ahead (ms) playback is scheduled when you press Record. Does not affect sync. Raise it if the start stutters; minimum 50.</div>
             </div>
             <input 
               type="number" 
@@ -1230,6 +1231,7 @@ export default function App() {
       </ModalShell>
 
       {/* Device Change Notification */}
+      <RecordingNotice />
       <DeviceChangeBanner onOpenCalibration={() => setShowCalibration(true)} />
 
       {/* Calibration Modal */}
