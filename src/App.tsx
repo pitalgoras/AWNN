@@ -14,6 +14,7 @@ import { autoMatchFileToTrack, trackNameFromFile } from './audio/import/importUt
 import { BpmInput } from './components/BpmInput';
 import { TakeBar } from './components/TakeBar';
 import { EnvelopeEditor } from './components/EnvelopeEditor';
+import { useOnScreenKeyboard } from './hooks/useOnScreenKeyboard';
 import { useToolbarContext, type ScreenSize, type ToolbarType } from './hooks/useToolbarContext';
 import { useAdaptiveLabels } from './hooks/useAdaptiveLabels';
 import { TimelineGrid } from './components/TimelineGrid';
@@ -95,6 +96,7 @@ export default function App() {
   // Adaptive Toolbar Hooks for Header
   const mainToolbarRef = useRef<HTMLHeadElement>(null);
   const mainToolbarContext = useToolbarContext('horizontal');
+  const keyboardOpen = useOnScreenKeyboard();
   const { isAbbreviated: mainToolbarAbbreviated, getLabel: mainToolbarLabel } = useAdaptiveLabels(
     mainToolbarRef as React.RefObject<HTMLElement>,
     'horizontal',
@@ -835,7 +837,9 @@ export default function App() {
   );
 
   return (
-    <div className="h-screen bg-zinc-950 text-zinc-100 flex flex-col font-sans selection:bg-zinc-800 overflow-hidden">
+    <div
+      style={{ height: 'var(--app-height)', paddingTop: 'env(safe-area-inset-top)', paddingLeft: 'env(safe-area-inset-left)', paddingRight: 'env(safe-area-inset-right)', paddingBottom: 'var(--safe-bottom)' }}
+      className="bg-zinc-950 text-zinc-100 flex flex-col font-sans selection:bg-zinc-800 overflow-hidden">
       {/* Hidden input for importing project JSON file */}
       <input 
         type="file" 
@@ -890,8 +894,8 @@ export default function App() {
                   {showTier(2) && renderFullscreenBtn()}
                 </div>
               </div>
-              {/* Row 2: metro+bpm+preroll | time display | locks */}
-              <div className="flex items-stretch gap-1 flex-1">
+              {/* Row 2: metro+bpm+preroll | time display | locks. Hidden while typing lyrics with an on-screen keyboard. */}
+              <div className={cn("items-stretch gap-1 flex-1", keyboardOpen && appMode === 'lyrics' ? "hidden" : "flex")}>
                 <div className="flex items-center justify-between flex-[5]">
                     {showTier(1) && renderMetronomeBtn()}
                     {showTier(1) && renderBpmSig()}
@@ -992,7 +996,7 @@ export default function App() {
       <main className="flex-1 flex overflow-hidden relative">
         
         {/* TrackBar - persistent left sidebar, shared across modes */}
-        <TrackBar mode={appMode === 'lyrics' ? 'lyrics' : 'mixer'} handlers={{
+        <TrackBar keyboardOpen={keyboardOpen} mode={appMode === 'lyrics' ? 'lyrics' : 'mixer'} handlers={{
           handleTrackPointerDown,
           handleTrackPointerUp,
           handleTrackPointerLeave,
@@ -1084,7 +1088,7 @@ export default function App() {
           {/* Lyrics — absolutely positioned over waveforms */}
           {appMode === 'lyrics' && (
             <div className="absolute inset-0 z-10 bg-zinc-950">
-              <LyricsBuilder startRecording={startRecording} stopRecording={stopRecording} playPause={playPause} />
+              <LyricsBuilder keyboardOpen={keyboardOpen} startRecording={startRecording} stopRecording={stopRecording} playPause={playPause} />
             </div>
           )}
         </div>

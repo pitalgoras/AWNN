@@ -1,5 +1,15 @@
 @import "tailwindcss";
 
+/* Visible area (see useOnScreenKeyboard) and the iPhone's home-indicator strip */
+:root {
+  --app-height: 100dvh; /* past: 100vh, which extends under Safari's bars */
+  --keyboard-inset: 0px;
+  --safe-bottom: env(safe-area-inset-bottom, 0px);
+}
+:root[data-keyboard] {
+  --safe-bottom: 0px;
+}
+
 .timeline-container {
   touch-action: manipulation;
 }
