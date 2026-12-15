@@ -3,7 +3,7 @@
  * AudioContext created before the microphone, and the same microphone constraints as
  * RecordingEngine, so that what is measured here also holds in the app.
  */
-import { buildDelayProbe, buildToneProbe, MAX_DELAY_S, measureDelay, tonesHeard, type DelayResult } from './analysis';
+import { buildDelayProbe, buildToneProbe, buildWakeTone, MAX_DELAY_S, measureDelay, tonesHeard, type DelayResult } from './analysis';
 
 export interface MicChoice {
   /** Undefined: let the browser choose, as AWNN does today. */
@@ -149,8 +149,12 @@ export class Bench {
     const { ctx } = this;
     const sr = ctx.sampleRate;
     const n = Math.round(3 * sr);
-    const buffer = ctx.createBuffer(1, n, sr);
-    const x = buffer.getChannelData(0);
+    // Wake the speaker first, or the tune would lose its start only the first time.
+    const wake = buildWakeTone(sr, volume);
+    const lead = wake.length + Math.round(0.3 * sr);
+    const buffer = ctx.createBuffer(1, lead + n, sr);
+    buffer.getChannelData(0).set(wake);
+    const x = buffer.getChannelData(0).subarray(lead);
     const notes = [261.6, 329.6, 392, 523.3, 392, 329.6];
     for (let i = 0; i < n; i++) {
       const t = i / sr, step = Math.min(5, Math.floor(t * 2)), u = t - step / 2;
@@ -162,7 +166,7 @@ export class Bench {
     player.buffer = buffer;
     player.connect(ctx.destination);
     player.start(ctx.currentTime + 0.3);
-    try { await sleep(3900, signal); } finally { player.disconnect(); }
+    try { await sleep(((lead + n) / sr) * 1000 + 900, signal); } finally { player.disconnect(); }
   }
 
   /** Audio clock against the system clock over `seconds`: difference in ms. */

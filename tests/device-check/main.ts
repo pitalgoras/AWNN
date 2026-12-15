@@ -154,8 +154,8 @@ async function fullTest(choice: MicChoice) {
   await guided(result, async (signal, bench) => {
     result.contextRate = bench.ctx.sampleRate;
     if (onHead()) {
-      await step('Put your headphones on', 'You will hear a short tune twice. Listen to how it sounds, above all the cymbals.', ['Play it']);
-    } else await step('Listen to a short tune', 'You will hear it twice. Notice how it sounds, above all the cymbals.', ['Play it']);
+      await step('Put your headphones on', 'You will hear a plain tone and a short tune, twice. Listen to how it sounds, above all the cymbals.', ['Play it']);
+    } else await step('Listen to a short tune', 'You will hear a plain tone and then the tune, twice. Notice how the tune sounds, above all the cymbals.', ['Play it']);
     show('First time', 'The microphone is off.');
     await bench.music(volume(), signal);
     result.claims = bench.claims();

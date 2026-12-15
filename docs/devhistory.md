@@ -1561,3 +1561,8 @@ microphone. There were no recorded measurements from any phone or Bluetooth devi
 
 Checked in Chromium with a simulated microphone: 250 ms came back as 267–268 ms and 180 ms as 201 ms, the
 simulated microphone adding about 20 ms of its own.
+
+**Sleeping speakers:** Bluetooth speakers swallow roughly the first 0.5 s after silence. A 1.5 s tone now
+comes before the chirps and before both tunes *(past: 0.8 s, and only before the chirps)*. The app's Visual
+Calibration does not need it: its anchor click is the last one. Open: the first count-in click in the app is
+probably swallowed too.

@@ -11,7 +11,8 @@ const CHIRP_FROM_HZ = 700;
 const CHIRP_TO_HZ = 3300;
 /** Irregular, so that only one delay lines all the chirps up. */
 const CHIRP_AT_S = [0, 0.26, 0.57, 0.81, 1.18, 1.46];
-const WAKE_S = 0.8;
+/** Bluetooth speakers sleep when idle and swallow roughly the first 0.5 s of sound. */
+const WAKE_S = 1.5;
 const WAKE_GAP_S = 0.25;
 const TAIL_S = 0.1;
 /** Longest delay looked for. */
@@ -49,16 +50,23 @@ function chirpPair(sr: number): [Float32Array, Float32Array] {
 
 const chirpOffsets = (sr: number) => CHIRP_AT_S.map((t) => Math.round((WAKE_S + WAKE_GAP_S + t) * sr));
 
-export function buildDelayProbe(sr: number, amplitude: number): Float32Array {
-  const offsets = chirpOffsets(sr);
-  const [chirp] = chirpPair(sr);
-  const out = new Float32Array(offsets[offsets.length - 1] + chirp.length + Math.round(TAIL_S * sr));
+/** A plain tone that wakes the speaker. What follows it is heard from its start. */
+export function buildWakeTone(sr: number, amplitude: number): Float32Array {
   const wake = Math.round(WAKE_S * sr);
+  const out = new Float32Array(wake);
   const fade = Math.round(0.05 * sr);
   for (let i = 0; i < wake; i++) {
     const env = Math.min(1, i / fade, (wake - i) / fade);
     out[i] = 0.5 * amplitude * env * Math.sin((2 * Math.PI * 440 * i) / sr);
   }
+  return out;
+}
+
+export function buildDelayProbe(sr: number, amplitude: number): Float32Array {
+  const offsets = chirpOffsets(sr);
+  const [chirp] = chirpPair(sr);
+  const out = new Float32Array(offsets[offsets.length - 1] + chirp.length + Math.round(TAIL_S * sr));
+  out.set(buildWakeTone(sr, amplitude));
   for (const at of offsets) for (let i = 0; i < chirp.length; i++) out[at + i] = amplitude * chirp[i];
   return out;
 }
@@ -172,7 +180,7 @@ export function buildToneProbe(sr: number, amplitude: number): Float32Array {
   const out = new Float32Array(wake + Math.round(TONES_HZ.length * TONE_STEP_S * sr));
   const n = Math.round(TONE_S * sr);
   const fade = Math.round(0.01 * sr);
-  out.set(buildDelayProbe(sr, amplitude).subarray(0, Math.round(WAKE_S * sr)));
+  out.set(buildWakeTone(sr, amplitude));
   TONES_HZ.forEach((f, k) => {
     const at = wake + Math.round(k * TONE_STEP_S * sr);
     for (let i = 0; i < n; i++) out[at + i] = amplitude * Math.min(1, i / fade, (n - i) / fade) * Math.sin((2 * Math.PI * f * i) / sr);

@@ -24,7 +24,7 @@ function noise(n: number, level: number, seed = 1) {
 }
 /** What a microphone would record: the probe, late and quiet, in a noisy room. */
 function record(probe: Float32Array, delayMs: number, gain: number, noiseLevel: number, sr = SR) {
-  const out = noise(Math.round(sr * 4.2), noiseLevel);
+  const out = noise(Math.round(sr * 5), noiseLevel);
   const d = Math.round((delayMs / 1000) * sr);
   for (let i = 0; i < probe.length && i + d < out.length; i++) out[i + d] += gain * probe[i];
   return out;
@@ -48,6 +48,14 @@ export const CASES: Case[] = [
       finds(record(probe, 200, 0.1, 0.002).map((v, i) => v + echo[i]), 200, 0.5);
     },
   },
+  ...[500, 1200].map((ms) => ({
+    name: `copes with a speaker that sleeps through the first ${ms} ms`,
+    run: () => {
+      const probe = buildDelayProbe(SR, 0.3);
+      probe.fill(0, 0, Math.round((ms / 1000) * SR));
+      finds(record(probe, 320, 0.1, 0.002), 320, 0.1);
+    },
+  })),
   {
     name: 'copes with a Bluetooth gate that cuts the start of sounds',
     run: () => {
@@ -73,7 +81,7 @@ export const CASES: Case[] = [
     name: 'refuses a sound that was mostly removed',
     run: () => {
       const probe = buildDelayProbe(SR, 0.3);
-      probe.fill(0, Math.round(SR * 1.7));
+      probe.fill(0, Math.round(SR * 2.3)); // after the second chirp
       same(measureDelay(record(probe, 150, 0.1, 0.003), SR).ok, false);
     },
   },
