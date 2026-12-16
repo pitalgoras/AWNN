@@ -406,7 +406,7 @@ export class RecordingEngine {
     try {
       // Step 1: Calculate punchInUserTime (User Time)
       const storeState = this.callbacks.getStoreState();
-      const isCurrentlyPlaying = this.config.isPlaying;
+      let base = this.callbacks.getPlaybackBase();
       
       const beatsPerSecond = this.config.bpm / 60;
       const secondsPerBeat = 1 / beatsPerSecond;
@@ -415,8 +415,6 @@ export class RecordingEngine {
       // From a stopped transport: the playhead. While playing, this is replaced below
       // by the position at the moment recording starts.
       let punchInUserTime = Math.max(0, storeState?.currentTime || 0);
-
-      const currentTime = punchInUserTime; // For compatibility with rest of function
 
       // Use storeTime for punchIn calculation
       // Increment session ID to invalidate any pending handleRecorderStop calls
@@ -438,15 +436,7 @@ export class RecordingEngine {
       }
 
       const preRollMode = this.config.preRollMode;
-      perfLogger.log(21, preRollMode, currentTime);
-
-      // If already playing, force no count-in regardless of preRollMode setting
-      const effectivePreRollMode = isCurrentlyPlaying ? 'none' : preRollMode;
-
-      if (currentTime < 0) {
-        alert("Cannot start recording during the pre-roll (before Bar 1).");
-        return;
-      }
+      perfLogger.log(21, preRollMode, punchInUserTime);
 
       // Set activeTrackId early so stop handlers can reference it
       this.activeTrackId = trackId;
@@ -456,18 +446,24 @@ export class RecordingEngine {
       const bufferSafety = (this.config.bufferSafetyMs || 100) / 1000;
 
       // For "none" + not playing: prime the buffer (wait for rolling buffer to accumulate head audio)
-      if (!isCurrentlyPlaying && effectivePreRollMode === 'none') {
+      if (!base && preRollMode === 'none') {
         // Only for what is missing. (Past: always the full time.)
         const missing = this.headLength * 1000 + bufferSafety * 1000 - (Date.now() - this.bufferSince);
         if (missing > 0) await new Promise(resolve => setTimeout(resolve, missing));
       }
+
+      // Play or Stop may have been pressed while waiting: look again, and not once more
+      // before everything has started.
+      base = this.callbacks.getPlaybackBase();
+      punchInUserTime = Math.max(0, this.callbacks.getStoreState()?.currentTime || 0);
+      // While playing there is no count-in.
+      const effectivePreRollMode = base ? 'none' : preRollMode;
 
       // Calculate record start time (for seeking to pre-roll start)
       const recordStartUserTime = effectivePreRollMode !== 'none' ? punchInUserTime - secondsPerBar : punchInUserTime;
 
       // Seek to pre-roll start (allow negative user time for pre-roll)
       // Only seek if we are NOT already playing (to avoid interrupting playback)
-      const base = isCurrentlyPlaying ? this.callbacks.getPlaybackBase() : null;
       if (!base) {
         this.callbacks.onSeekTo(recordStartUserTime, true);
       }

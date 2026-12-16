@@ -5,6 +5,8 @@ class WebAudioPlayer {
   private audioContext: AudioContext
   private gainNode: GainNode
   private bufferNode: AudioBufferSourceNode | null = null
+  /** Replaced by a later start, but still sounding until then. */
+  private leaving = new Set<AudioBufferSourceNode>()
   private listeners: Map<string, Set<() => void>> = new Map()
   private autoplay = false
   private playStartTime = 0
@@ -171,7 +173,36 @@ async playAt(startTime: number) {
     this.emitEvent('play')
   }
 
+  /**
+   * Replaces what is playing at `change` (AudioContext time; until then it goes on, so
+   * there is no gap): sounds from `when` at `offset` s into the clip, or not at all if
+   * `offset` is null.
+   */
+  restart(change: number, when: number, offset: number | null) {
+    const at = Math.max(change, this.audioContext.currentTime)
+    const old = this.bufferNode
+    this.bufferNode = null
+    if (old) {
+      try {
+        old.stop(at)
+        this.leaving.add(old)
+        old.onended = () => { this.leaving.delete(old); old.disconnect() }
+      } catch { /* never started */ }
+    }
+    this.paused = offset === null
+    this.playStartTime = when
+    if (offset === null || !this.buffer) return
+    this.playedDuration = offset
+    const node = this.audioContext.createBufferSource()
+    node.buffer = this.buffer
+    node.playbackRate.value = this._playbackRate
+    node.connect(this.gainNode)
+    node.start(when, offset)
+    this.bufferNode = node
+  }
+
   pause() {
+    this.leaving.forEach((node) => { try { node.stop() } catch { /* ended */ } })
     if (this.paused) return
     this.paused = true
 

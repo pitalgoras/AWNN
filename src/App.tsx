@@ -378,8 +378,8 @@ export default function App() {
   const handleContainerClick = (e: React.MouseEvent) => {
     if (!containerRef.current || !multitrackRef.current) return;
     
-    // Disallow seeking during recording
-    if (useStore.getState().isRecording) return;
+    // No seeking during recording, nor by MultiTrack's own click handler
+    if (useStore.getState().isRecording) { e.stopPropagation(); return; }
 
     // Don't seek if TakeBar is open (long-press or selected phrase)
     if (useStore.getState().selectedPhraseId) return;

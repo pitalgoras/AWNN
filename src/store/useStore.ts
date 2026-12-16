@@ -620,8 +620,9 @@ export const useStore = create<AppState>()(
           }
         }),
         
-        setBpm: (bpm) => set({ bpm }),
-        setTimeSignature: (timeSignature) => set({ timeSignature }),
+        // Not during a take: it would be sung to one tempo and placed in another.
+        setBpm: (bpm) => { if (!get().isRecording && !get().micPreparing) set({ bpm }); },
+        setTimeSignature: (timeSignature) => { if (!get().isRecording && !get().micPreparing) set({ timeSignature }); },
         setIsPlaying: (isPlaying) => set({ isPlaying }),
         setIsRecording: (isRecording) => set({ isRecording }),
         setCurrentTime: (currentTime) => set({ currentTime }),

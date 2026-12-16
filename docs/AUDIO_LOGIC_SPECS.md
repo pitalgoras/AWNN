@@ -49,7 +49,7 @@ To prevent accidental edits during playback and mixing, the main toolbar has two
     *   **Playback offset:** `offset = playedDuration` (whole buffer including head)
     *   **Move/Nudge:** `anchoredFrame = originalAnchoredFrame + round((newPosition − originalStartPosition) × sampleRate)` *(Past: used only the latest move's delta.)*
     *   **Reset (TakeBar):** `startPosition = originalStartPosition`, `anchoredFrame = originalAnchoredFrame` (see `RECORDING_LOGIC.md`). *(Past: derived from `originalAnchoredFrame / sampleRate − secondsPerBar − headLength`.)*
-    *   **Drift threshold:** `precisionSeconds = 0.3` in `MultiTrack.updatePosition()`.
+    *   **One start point:** all clips and clicks start from it and are not corrected afterwards (`MultiTrack.startFrom`, see `RECORDING_LOGIC.md`). *(Past: clips more than `precisionSeconds = 0.3` s from the playhead were moved, in `MultiTrack.updatePosition()`.)*
 
 ## 5. Selection & Interaction
 *   **Intelligent Phrase Selection:** double-clicking a track selects the phrase under the playhead and opens the `TakeBar` (long-press also activates it).

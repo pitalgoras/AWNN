@@ -12,6 +12,7 @@ export const MetronomeModal: React.FC<Props> = ({ show, onClose }) => {
   const tracks = useStore(s => s.tracks);
   const setTimeSignature = useStore(s => s.setTimeSignature);
   const setBpm = useStore(s => s.setBpm);
+  const isRecording = useStore(s => s.isRecording || s.micPreparing);
   const metronomeEnabled = useStore(s => s.metronomeEnabled);
   const barLinesEnabled = useStore(s => s.barLinesEnabled);
   const [pendingChange, setPendingChange] = React.useState<{ type: 'timeSignature'; value: [number, number] } | null>(null);
@@ -26,8 +27,9 @@ export const MetronomeModal: React.FC<Props> = ({ show, onClose }) => {
 
   return (
     <ModalShell show={show} onClose={onClose} title="Tempo and Time Signature">
+      {isRecording && <p role="status" className="text-sm text-amber-400">Stop recording to change the tempo or time signature.</p>}
       {/* BPM */}
-        <div>
+        <div className={cn(isRecording && 'opacity-40 pointer-events-none')}>
           <ModalHeading>BPM</ModalHeading>
           <div className="flex items-center min-h-[44px]">
             <div className="text-4xl font-bold text-zinc-100 tabular-nums leading-none flex-1">{bpm}</div>
@@ -53,7 +55,7 @@ export const MetronomeModal: React.FC<Props> = ({ show, onClose }) => {
         </div>
 
         {/* Time Signature */}
-        <div>
+        <div className={cn(isRecording && 'opacity-40 pointer-events-none')}>
           <ModalHeading>Time Signature</ModalHeading>
           <div className="grid grid-cols-3 gap-2">
             {['4/4', '3/4', '2/4', '6/8', '12/8'].map((sig) => {

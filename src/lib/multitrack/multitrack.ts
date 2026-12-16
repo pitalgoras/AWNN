@@ -77,11 +77,21 @@ export type MultitrackEvents = {
   'intro-end-change': [{ id: TrackId; endTime: number }]
   drop: [{ id: TrackId }]
   currentTime: [number]
+  /** Tracks have a new shared start point: clicks must take the same. */
+  schedule: [TimelineStart]
   click: [{ id: TrackId; clientX: number; clientY: number; trackRect: { top: number; bottom: number; left: number; right: number; height: number; width: number } }]
   longpress: [{ id: TrackId; clientX: number; clientY: number; trackRect: { top: number; bottom: number; left: number; right: number; height: number; width: number } }]
 }
 
 export type MultitrackTracks = Array<TrackOptions>
+
+/** The one start point of everything that plays: `position` is rendered at `ctxTime`. */
+export interface TimelineStart { ctxTime: number; position: number }
+
+/** Time to hand every track its new start before it is due. */
+const LEAD = 0.05
+/** A loop's return is scheduled this long before its end, so that it is exact. */
+const LOOP_AHEAD = 0.3
 
 const PLACEHOLDER_TRACK = {
   id: 'placeholder',
@@ -107,6 +117,10 @@ class MultiTrack extends EventEmitter<MultitrackEvents> {
   private audioContext: AudioContext
   public startAudioTime = 0
   public startMultitrackTime = 0
+  /** Start points still needed to show what is heard: the last one is the current one. */
+  private segments: TimelineStart[] = []
+  private loop: { start: number; end: number } | null = null
+  private moved = new Map<number, ReturnType<typeof setTimeout>>()
   public onDebug?: (log: string) => void
 
   static create(tracks: MultitrackTracks, options: MultitrackOptions): MultiTrack {
@@ -461,57 +475,69 @@ class MultiTrack extends EventEmitter<MultitrackEvents> {
     this.wavesurfers = wavesurfers
   }
 
-  private updatePosition(time: number, autoCenter = false, isInternal = false) {
-    const precisionSeconds = 0.3
-    const isPaused = !this.isPlaying()
-
+  /** Shows a position. Never touches what is playing: see startFrom(). */
+  private showPosition(time: number, autoCenter = false) {
     this.currentTime = time
     this.rendering.updateCursor(time / this.maxDuration, autoCenter)
     this.emit('currentTime', time)
 
-    // If this is a manual seek (not from the internal sync loop) and we are playing,
-    // we need to update the sync base times to avoid "jumping back"
-    if (!isInternal && this._isPlaying) {
-      this.startAudioTime = this.audioContext.currentTime
-      this.startMultitrackTime = time
-    }
-
-    // Update the current time of each audio
     this.tracks.forEach((track, index) => {
       const audio = this.audios[index]
       const duration = this.durations[index]
       if (!audio || duration === undefined) return
+      const inClip = time - track.startPosition
 
-      const newTime = time - track.startPosition
+      if (!this._isPlaying) audio.currentTime = Math.max(0, Math.min(duration, inClip))
 
-      // If the position is out of the track bounds, pause it
-      if (isPaused || newTime > duration) {
-        if (!audio.paused) {
-          audio.pause()
-        }
-        // Update currentTime even when paused so wavesurfer cursors update
-        if (newTime >= 0 && newTime <= duration && Math.abs(audio.currentTime - newTime) > precisionSeconds) {
-          audio.currentTime = Math.max(0, newTime)
-        } else if (newTime < 0 && audio.currentTime !== 0) {
-          audio.currentTime = 0
-        } else if (newTime > duration && audio.currentTime !== duration) {
-          audio.currentTime = duration
-        }
-      } else if (newTime >= 0 && Math.abs(audio.currentTime - newTime) > precisionSeconds) {
-        // Only sync if the drift is significant to avoid glitches
-        audio.currentTime = Math.max(0, newTime)
-      }
-
-      // Unmute if cue is reached
-      const isMuted = newTime < (track.startCue || 0) || newTime > (track.endCue || Infinity)
+      const isMuted = inClip < (track.startCue || 0) || inClip > (track.endCue || Infinity)
       if (isMuted != audio.muted) audio.muted = isMuted
-
-      // Resume audio if multitrack is playing but individual audio was paused
-      // (e.g., reached its end) and seek now puts the playhead within bounds
-      if (!isPaused && audio.paused && newTime >= 0 && newTime <= duration) {
-        audio.play()
-      }
     })
+  }
+
+  /**
+   * Starts every track at `position` at `ctxTime`, replacing whatever was scheduled. All
+   * tracks share one clock, so nothing has to be corrected until the next call.
+   * (Past: each track was compared with the playhead 60 times a second and moved when
+   * 0.3 s apart. The playhead shows what is heard, which Bluetooth delays, so tracks in
+   * time were moved; after jumps some kept their old start.)
+   */
+  private startFrom(position: number, ctxTime: number, keepShown = false) {
+    const start = { ctxTime, position }
+    this.startAudioTime = ctxTime
+    this.startMultitrackTime = position
+    this.segments = keepShown ? [...this.segments, start] : [start]
+    this.moved.forEach((timer) => clearTimeout(timer))
+    this.moved.clear()
+    this.tracks.forEach((_, index) => this.startClip(index, start))
+    this.emit('schedule', start)
+  }
+
+  private startClip(index: number, { position, ctxTime }: TimelineStart) {
+    const audio = this.audios[index]
+    const duration = this.durations[index]
+    if (!(audio instanceof WebAudioPlayer) || duration === undefined) return
+    const inClip = position - this.tracks[index].startPosition
+    if (inClip >= duration) audio.restart(ctxTime, ctxTime, null)
+    else audio.restart(ctxTime, ctxTime + Math.max(0, -inClip) / this.getAudioRate(), Math.max(0, inClip))
+  }
+
+  /** One clip has another place: start it again from the shared start point. */
+  private clipMoved(index: number, wait = 0) {
+    if (!this._isPlaying) { this.showPosition(this.currentTime); return }
+    clearTimeout(this.moved.get(index))
+    // While dragging, only once the clip rests.
+    const restart = () => {
+      this.moved.delete(index)
+      if (!this._isPlaying) return
+      const ctxTime = Math.max(this.audioContext.currentTime + LEAD, this.startAudioTime)
+      this.startClip(index, { ctxTime, position: this.positionAt(ctxTime) })
+    }
+    if (wait) this.moved.set(index, setTimeout(restart, wait)); else restart()
+  }
+
+  /** Position rendered at an AudioContext time, by the current start point. */
+  private positionAt(ctxTime: number) {
+    return this.startMultitrackTime + (ctxTime - this.startAudioTime) * this.getAudioRate()
   }
 
   private onDrag(index: number, delta: number) {
@@ -529,30 +555,31 @@ class MultiTrack extends EventEmitter<MultitrackEvents> {
       track.startPosition = newStartPosition
       this.initDurations(this.durations)
       this.rendering.setContainerOffsets()
-      this.updatePosition(this.currentTime)
+      this.clipMoved(index, 120)
       this.emit('start-position-change', { id: track.id, startPosition: newStartPosition })
     }
   }
 
   private _isPlaying = false;
 
-  private startSync(startAt: number) {
-    this.startAudioTime = startAt
-    this.startMultitrackTime = this.currentTime
+  private startSync() {
+    if (this.frameRequest) cancelAnimationFrame(this.frameRequest)
 
     const onFrame = () => {
       if (!this._isPlaying) return
 
       const now = this.audioContext.currentTime
-      // Only start moving the playhead when the scheduled audio start time is reached
-      // Subtract outputLatency to show what the user is actually hearing
-      const outputLatency = (this.audioContext as AudioContext & { outputLatency?: number }).outputLatency || 0
-      const elapsed = Math.max(0, now - this.startAudioTime - outputLatency)
-      const position = this.startMultitrackTime + elapsed * this.getAudioRate()
+      this.turnLoop(now)
 
-      if (Math.abs(position - this.currentTime) > 0.001) {
-        this.updatePosition(position, true, true)
-      }
+      // The playhead shows what the user is hearing, which is what was rendered
+      // outputLatency ago, perhaps still from before a loop's return.
+      const outputLatency = (this.audioContext as AudioContext & { outputLatency?: number }).outputLatency || 0
+      const heard = now - outputLatency
+      while (this.segments.length > 1 && this.segments[1].ctxTime <= heard) this.segments.shift()
+      const { ctxTime, position: from } = this.segments[0]
+      const position = from + Math.max(0, heard - ctxTime) * this.getAudioRate()
+
+      if (Math.abs(position - this.currentTime) > 0.001) this.showPosition(position, true)
 
       this.frameRequest = requestAnimationFrame(onFrame)
     }
@@ -560,42 +587,36 @@ class MultiTrack extends EventEmitter<MultitrackEvents> {
     this.frameRequest = requestAnimationFrame(onFrame)
   }
 
+  /** Between `start` and `end` (RealTime) playback repeats without a gap. Null to go on. */
+  public setLoop(loop: { start: number; end: number } | null) {
+    this.loop = loop && loop.end - loop.start >= 0.5 ? loop : null
+  }
+
+  private turnLoop(now: number) {
+    // Not while the last return is still ahead.
+    if (!this.loop || now < this.startAudioTime) return
+    const { start, end } = this.loop
+    const turn = now + (end - this.positionAt(now)) / this.getAudioRate()
+    if (turn - now <= LOOP_AHEAD) this.startFrom(start, Math.max(turn, now + LEAD), true)
+  }
+
   public play(startTime?: number) {
     this._isPlaying = true;
     if (this.audioContext && this.audioContext.state === 'suspended') {
       this.audioContext.resume()
     }
-
-    // Schedule all tracks to start slightly in the future to ensure perfect sync
-    const startAt = startTime || (this.audioContext ? this.audioContext.currentTime + 0.1 : 0);
-    const playheadTime = this.currentTime;
-
-    this.startSync(startAt)
-
-    // Pre-schedule EVERY track at play start so no track depends on rAF timing for its first schedule.
-    // Tracks already in-bounds start immediately; tracks entering later are scheduled at the future time.
-    // This eliminates play-to-play flam caused by rAF jitter in updatePosition().
-    this.tracks.forEach((track, index) => {
-      const audio = this.audios[index] as WebAudioPlayer;
-      if (!audio || typeof audio.playAt !== 'function') return;
-      const relStart = track.startPosition - playheadTime;
-      if (relStart <= 0) {
-        // Track is already in-bounds — play from current offset
-        audio.currentTime = Math.max(0, playheadTime - track.startPosition);
-        audio.playAt(startAt);
-      } else {
-        // Track starts later — schedule it at the correct future time
-        audio.currentTime = 0;
-        audio.playAt(startAt + relStart);
-      }
-    })
+    this.startFrom(this.currentTime, startTime || this.audioContext.currentTime + 0.1)
+    this.startSync()
   }
 
   public pause() {
     this._isPlaying = false;
     if (this.frameRequest) {
       cancelAnimationFrame(this.frameRequest);
+      this.frameRequest = null;
     }
+    this.moved.forEach((timer) => clearTimeout(timer))
+    this.moved.clear()
     this.audios.forEach((audio) => audio.pause())
   }
 
@@ -631,12 +652,13 @@ class MultiTrack extends EventEmitter<MultitrackEvents> {
 
   /** Position percentage from 0 to 1 */
   public seekTo(position: number) {
-    this.updatePosition(position * this.maxDuration)
+    this.setTime(position * this.maxDuration)
   }
 
   /** Set time in seconds */
   public setTime(time: number, autoCenter = false) {
-    this.updatePosition(time, autoCenter)
+    if (this._isPlaying) this.startFrom(time, this.audioContext.currentTime + LEAD)
+    this.showPosition(time, autoCenter)
   }
 
   public setOptions(options: Partial<MultitrackOptions>) {
@@ -681,9 +703,11 @@ class MultiTrack extends EventEmitter<MultitrackEvents> {
       this.tracks[index] = track
 
       this.initAudio(track).then((audio) => {
+        this.audios[index]?.pause()
         this.audios[index] = audio
         this.durations[index] = audio.duration
         this.initDurations(this.durations)
+        if (this._isPlaying) this.clipMoved(index) // joins the others
         const container = this.rendering.containers[index]
         container.innerHTML = ''
 
@@ -712,6 +736,7 @@ class MultiTrack extends EventEmitter<MultitrackEvents> {
         this.audios.splice(insertIdx, 0, audio)
         this.durations.splice(insertIdx, 0, audio.duration)
         this.initDurations(this.durations)
+        if (this._isPlaying) this.clipMoved(insertIdx) // joins the others
 
         const wrapper = this.rendering.containers[0].parentElement!
         const container = document.createElement('div')
@@ -780,10 +805,8 @@ class MultiTrack extends EventEmitter<MultitrackEvents> {
     if (!track || duration === undefined) return
 
     const newStartPosition = value
-    // Tolerance: positions from different render closures or load-dependent timing
-    // can differ by up to ~10ms (pipewire/ALSA jitter). Use a 15ms window to
-    // suppress spurious start-position-change storms during recording.
-    if (Math.abs(track.startPosition - newStartPosition) < 0.015) return
+    // (Past: changes under 15 ms were ignored, so a nudge of 10 ms was not heard.)
+    if (Math.abs(track.startPosition - newStartPosition) < 0.0001) return
 
     const minStart = this.options.dragBounds ? 0 : -duration - 1
     const maxStart = this.maxDuration - duration
@@ -792,9 +815,24 @@ class MultiTrack extends EventEmitter<MultitrackEvents> {
       track.startPosition = newStartPosition
       this.initDurations(this.durations)
       this.rendering.setContainerOffsets()
-      this.updatePosition(this.currentTime)
-      this.emit('start-position-change', { id: track.id, startPosition: newStartPosition })
+      this.clipMoved(index)
     }
+  }
+
+  /**
+   * The bar before the song got longer or shorter by `shift` (tempo or signature): every
+   * clip moves with it, and so does the playhead, so the song goes on where it was.
+   */
+  public shiftTimeline(shift: number) {
+    if (!shift) return
+    this.tracks.forEach((track) => { if (track.id !== PLACEHOLDER_TRACK.id) track.startPosition += shift })
+    this.initDurations(this.durations)
+    this.rendering.setContainerOffsets()
+    if (!this._isPlaying) { this.showPosition(this.currentTime + shift); return }
+    const ctxTime = Math.max(this.audioContext.currentTime + LEAD, this.startAudioTime)
+    const position = this.positionAt(ctxTime) + shift
+    this.segments = this.segments.map((s) => ({ ...s, position: s.position + shift }))
+    this.startFrom(position, ctxTime, true)
   }
 
   public getEnvelopePoints(trackIndex: number): EnvelopePoint[] | undefined {

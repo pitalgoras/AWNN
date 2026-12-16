@@ -60,14 +60,12 @@ export class MetronomeEngine {
     }
   }
 
-  startAt(
-    nextBeatFrame: number,
-    beatIndex: number,
-    beatsPerBar: number,
-    barTempo: Array<{ bpm: number; framesPerBeat: number }>,
-    barStartFrame: number,
-  ): void {
-    this.node?.port.postMessage({ type: 'START_AT', nextBeatFrame, beatIndex, beatsPerBar, barTempo, barStartFrame });
+  /**
+   * From `switchFrame` on, clicks follow this beat; the clicks before it go on until then.
+   * `framesPerBeat` is exact, not rounded.
+   */
+  startAt(nextBeatFrame: number, beatIndex: number, beatsPerBar: number, framesPerBeat: number, switchFrame: number): void {
+    this.node?.port.postMessage({ type: 'START_AT', nextBeatFrame, beatIndex, beatsPerBar, framesPerBeat, switchFrame });
   }
 
   resetToFrame(frame: number): void {

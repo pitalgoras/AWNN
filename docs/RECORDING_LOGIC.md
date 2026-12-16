@@ -83,9 +83,16 @@ clips disagree by more than 1 ms. `timeline.test.ts` covers the arithmetic in `n
 
 ## Playback Flow
 1. Clips are placed at `startPosition + secondsPerBar + track.offset` (RealTime) in `MultiTrack`.
-2. `WebAudioPlayer.playAt()` uses `offset = playedDuration` — the whole buffer plays from position 0, head first. `_anchoredFrame` / `_headLength` on the player are metadata only.
-3. After a seek, `MultiTrack.updatePosition()` resumes any clip audio that was paused at its end if the playhead is back inside it.
-4. Drift resync threshold `precisionSeconds = 0.3` s.
+2. `WebAudioPlayer.restart()` starts each clip from the shared start point; at the clip's start the offset is 0 — the whole buffer plays from position 0, head first. `_anchoredFrame` / `_headLength` on the player are metadata only.
+3. **One start point for everything** (`MultiTrack.startFrom`, devhistory §AI): Play, a jump, a loop's return and a tempo change give all
+   clips the same new start, 0.05 s ahead (0.1 s for Play), and the `schedule` event gives it to the clicks. Between these moments
+   nothing is corrected: all tracks run on one clock. A clip that is moved or finishes loading joins the existing start point.
+4. The playhead shows what is *heard* (rendered position − `outputLatency`); it never moves a track.
+5. Loops return on the audio clock, scheduled up to 0.3 s ahead, without a gap. Recording switches the loop off for the take.
+6. Tempo and time signature cannot change during a take or while the microphone gets ready.
+
+*(Past, until 2026-12-16: after a seek, `updatePosition()` resumed clips paused at their end, and any clip more than
+`precisionSeconds = 0.3` s from the playhead was moved to it.)*
 
 ## Move / Nudge / Reset
 - **Move** (`store.updatePhrasePosition`): `anchoredFrame = originalAnchoredFrame + round((newPosition − originalStartPosition) × sampleRate)` (falls back to `anchoredFrame + round(delta × sampleRate)` for clips without `originalStartPosition`); envelope nodes inside the clip shift by `delta`. *(Past: `originalAnchoredFrame + round(delta × sampleRate)` using only the latest move's delta, so the anchor was wrong after two or more moves.)* `shiftAllPhrases` (used when a nudge would go below 0) does not update anchors.

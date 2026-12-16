@@ -101,7 +101,7 @@ pattern → clap v2 looping 2-worklet chunks). See `CALIBRATION_TEST.md` and
 
 - **Stock `wavesurfer-multitrack`** with HTML media elements → WebAudio backend (to fix gaps on slow PCs) → **custom `MultiTrack` + `WebAudioPlayer`** in `src/lib/multitrack/` (current). The npm dependency is still installed.
 - **Full multitrack rebuild on every phrase change** via `trackStructureHash` + a `useEffect([tracks])` that raced and overwrote audio data → incremental `addTrack()` (§22).
-- **`precisionSeconds = 0.05`** drift threshold in `updatePosition()` → **0.3** (§N), because rAF stalls caused audible `pause()+play()` resyncs.
+- **`precisionSeconds = 0.05`** drift threshold in `updatePosition()` → **0.3** (§N), because rAF stalls caused audible `pause()+play()` resyncs → **removed** (§AI): one shared start point, no corrections.
 - **`WebAudioPlayer.muted` reconnect check** `!this.gainNode.context?.destination` — always false, left tracks silent after pre-roll mute; fixed (§22).
 - **`MultiTrack.getCurrentTime()` via `performance.now()`** ("RealTime" domain) → derived from `AudioContext.currentTime` in `startSync()`.
 - **Monaco/AI Studio sandbox** — the project was originally developed inside Google AI Studio, whose iframe blocked Web Workers (UI freezes while editing). The `DISABLE_HMR` switch in `vite.config.ts` and `GEMINI_API_KEY` in `.env.example` are leftovers from that environment.
@@ -127,7 +127,7 @@ Recorded phrases also used to keep a redundant WAV `blob` alongside `audioBuffer
 | `headLength` | 1.0 s (worklet/WebAudioPlayer default, docs) | **0.5 s** (store default; per clip, 0–1 s) |
 | Hardware latency fallback | 730 → 230 → 171 ms | `1.25 × outputLatency` (60 ms if 0) |
 | Rolling buffer | `max(2.0, headLength + 1.0)` s | 2.0 s (+ up to ~93 ms in the accumulator) |
-| `precisionSeconds` | 0.05 | 0.3 |
+| `precisionSeconds` | 0.05, then 0.3 | removed (§AI) |
 | Track height | fixed 50 px / 80 px expanded, then max 150 px | elastic, min 40 px |
 | Screen-size breakpoints | inch-based (`< 6.7"`, `≤ 10.7"`, 96 px/in, 0.8" abbreviation) | CSS px (`< 768`, `≤ 1280`; abbreviation `< 50 px` vertical / `< 30 px` per item) |
 | Toolbar | `toolbarProposal` 1/2/3 tiers cycled with `L`/`D` keys | Three layouts from `useToolbarContext` + shared `render*` functions, `toolbarBtn()` helper |

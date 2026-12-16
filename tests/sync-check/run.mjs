@@ -60,7 +60,7 @@ function hook() {
     };
     const start = AudioBufferSourceNode.prototype.start;
     AudioBufferSourceNode.prototype.start = function (when, ...rest) {
-        events.push({ type: 'SOURCE', when, now: this.context.currentTime });
+        events.push({ type: 'SOURCE', when, offset: rest[0] ?? 0, duration: this.buffer?.duration ?? 0, now: this.context.currentTime });
         return start.call(this, when, ...rest);
     };
     const post = MessagePort.prototype.postMessage;
@@ -113,7 +113,7 @@ try {
         const parts = buffered.split('\0');
         buffered = parts.pop();
         for (const m of parts.map((p) => JSON.parse(p))) {
-            if (m.method === 'Page.javascriptDialogOpening') { check(false, `dialog: ${m.params.message}`); void send('Page.handleJavaScriptDialog', { accept: true }); }
+            if (m.method === 'Page.javascriptDialogOpening') { if (m.params.type !== 'beforeunload') check(false, `dialog: ${m.params.message}`); void send('Page.handleJavaScriptDialog', { accept: true }); }
             const w = waiting.get(m.id); waiting.delete(m.id);
             if (w) { if (m.error) w.reject(new Error(m.error.message)); else w.resolve(m.result); }
         }
@@ -225,6 +225,89 @@ try {
         check(!clip && /count-in/.test(notice), `stop ${name}: no clip, message "${notice}"`);
         await rewind();
     }
+
+    // ── Playback: one clip full of clicks, and the metronome ────────────────────────
+    // With a slow output (Bluetooth): the app used to move tracks that were in time.
+    await send('Page.addScriptToEvaluateOnNewDocument', { source: `
+        Object.defineProperty(AudioContext.prototype, 'outputLatency', { get: () => 0.35 });
+        navigator.mediaDevices.enumerateDevices = async () => [{ kind: 'audioinput', deviceId: 'm', groupId: 'g', label: 'Test microphone' }];` });
+    await run(`(() => { const o = JSON.parse(localStorage.getItem('awnn-settings') ?? '{"state":{},"version":0}'); o.state.preRollMode = 'recording'; o.state.deviceLatencyCache = { 'm|with microphone|raw': { deviceFingerprint: 'm|with microphone|raw', totalRoundtripMs: 0, captureOutputLatencyMs: 0, captureBaseLatencyMs: 0, extraLatencyMs: 0, lastCalibrated: 1, calibrationMethod: 'manual' } }; localStorage.setItem('awnn-settings', JSON.stringify(o)); })()`);
+    await send('Page.navigate', { url: `http://127.0.0.1:${server.address().port}/?slow-output` });
+    await sleep(1500);
+    for (let i = 0; i < 60 && !(await run(`!!(${record(0)}) && !!(${PLAY}) && !!window.__audioContext`)); i++) await sleep(250);
+    await sleep(2500);
+    await events();
+    await press(REC); await sleep(11000); await press(REC); await sleep(1500);
+    const clip = (await events()).find((e) => e.type === 'CLIP');
+    if (!clip) check(false, 'playback: no clip to play');
+    else {
+        let bar = BAR, beat = BAR / 4;
+        const round = (x, m) => x - Math.round(x / m) * m;
+        /** Every start of the clip must put it where the clicks of the same moment are. */
+        const together = (name, list) => {
+            const starts = list.filter((e) => e.type === 'SOURCE' && e.duration > 5);
+            const clicks = list.filter((e) => e.type === 'START_AT');
+            if (!starts.length || !clicks.length) { check(false, `${name}: clip started ${starts.length} times, clicks ${clicks.length}`); return; }
+            const errors = starts.map((e, i) => {
+                const c = clicks[Math.min(i, clicks.length - 1)];
+                return round((e.when - e.offset - clip.startPos - bar) - (c.nextBeatFrame / c.sr - c.beatIndex * beat), bar) * 1000;
+            });
+            check(starts.length === clicks.length && errors.every((e) => Math.abs(e) < MAX_SCHEDULE_MS), `${name}: ${starts.length} start(s), clip ${errors.map((e) => e.toFixed(2)).join(', ')} ms from the clicks`);
+        };
+        await rewind();
+        await press(PLAY); await sleep(4000);
+        together('slow output, play for 4 s', await events());
+        await press(REWIND); await sleep(600);
+        together('slow output, back to the start while playing', await events());
+        // Real clicks on the timeline, on an empty track.
+        const box = await run(`(() => { const r = [...document.querySelector('.multitrack-scroll-container').firstElementChild.children].map((e) => e.getBoundingClientRect()).find((r) => r.height > 50 && r.width > 40 && r.width < 3000); return r && [r.left, r.top, r.width, r.height] })()`);
+        if (!box) throw new Error('The clip is not on the timeline');
+        const inClip = (part) => [box[0] + box[2] * part, box[1] - 100];
+        const tap = async (at, hold = 30) => { for (const type of ['mousePressed', 'mouseReleased']) { await send('Input.dispatchMouseEvent', { type, x: at[0], y: at[1], button: 'left', clickCount: 1 }); await sleep(hold); } };
+        for (const part of [0.5, 0.52, 0.8, 0.2]) { await events(); await tap(inClip(part)); await sleep(400); together(`slow output, tap on the timeline at ${part * 100}% of the clip while playing`, await events()); }
+
+        // The loop button appears after a long press on the clip.
+        const onClip = [box[0] + box[2] / 2, box[1] + box[3] / 2];
+        await tap(onClip, 800); await sleep(300);
+        const LOOP = `[...document.querySelectorAll('button')].find((b) => b.title.startsWith('Loop playback'))`;
+        if (!(await run(`!!(${LOOP})`))) check(false, 'loop button not found');
+        else {
+            await press(LOOP); await events(); await sleep(34000);
+            const list = await events();
+            together('slow output, loop', list);
+            const turns = list.filter((e) => e.type === 'START_AT').map((e) => e.switchFrame / e.sr);
+            const gaps = turns.slice(1).map((t, k) => t - turns[k]);
+            check(gaps.length > 0 && gaps.every((g) => Math.abs(g - gaps[0]) < 0.001), `slow output, loop: every pass takes the same time (${gaps.map((g) => g.toFixed(4)).join(', ')} s)`);
+            await press(LOOP); await sleep(200);
+        }
+
+        // Another tempo while playing, through the dialog.
+        await press(REWIND); await sleep(600); // the loop may have ended past the clip
+        await press(`[...document.querySelectorAll('span')].find((x) => x.textContent === 'BPM')`); await sleep(400); await events();
+        await run(`(() => { const i = [...document.querySelectorAll('input[type=range]')].find((x) => x.max === '250'); Object.getOwnPropertyDescriptor(HTMLInputElement.prototype, 'value').set.call(i, '100'); i.dispatchEvent(new Event('input', { bubbles: true })); })()`);
+        await sleep(900);
+        bar = 2.4; beat = 0.6;
+        together('slow output, 120 to 100 bpm while playing', await events());
+        await press(PLAY);
+    }
+
+    // Play pressed while Record still waits for a slow microphone.
+    // Settings written before the app starts: a running app would write its own over them.
+    await send('Page.addScriptToEvaluateOnNewDocument', { source: `if (location.search === '?slow-microphone') { const o = JSON.parse(localStorage.getItem('awnn-settings')); Object.assign(o.state, { bpm: 120, timeSignature: [4, 4], preRollMode: 'always' }); localStorage.setItem('awnn-settings', JSON.stringify(o)); }` });
+    await send('Page.addScriptToEvaluateOnNewDocument', { source: `{ const open = navigator.mediaDevices.getUserMedia; navigator.mediaDevices.getUserMedia = async (c) => { window.__opening = true; await new Promise((r) => setTimeout(r, 1500)); return open(c); }; }` });
+    await send('Page.navigate', { url: `http://127.0.0.1:${server.address().port}/?slow-microphone` });
+    await sleep(1500);
+    for (let i = 0; i < 60 && !(await run(`!!(${record(0)}) && !!(${PLAY}) && !!window.__audioContext`)); i++) await sleep(250);
+    await sleep(2500); await events();
+    const used = await run(`(() => { const s = JSON.parse(localStorage.getItem('awnn-settings')).state; return s.bpm + ' bpm, count-in ' + s.preRollMode; })()`);
+    check(used === '120 bpm, count-in always', `play while the microphone gets ready: set to ${used}`);
+    await press(REC); await sleep(400);
+    check(await run(`!!window.__opening && !window.__sync.some((e) => e.type === 'START_RECORDING')`), 'play while the microphone gets ready: Record is waiting');
+    await press(PLAY); await sleep(6000);
+    const list = await events();
+    check(list.filter((e) => e.type === 'START_AT').length === 1, 'play while the microphone gets ready: playback is not started again');
+    await press(REC); await sleep(1500);
+    await checkClip('play while the microphone gets ready', list.concat(await events()), trackStart(list));
 } finally {
     browser.kill();
     server.close();

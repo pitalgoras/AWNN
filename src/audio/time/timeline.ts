@@ -37,7 +37,8 @@ export function nextBeat(base: TimelineBase, from: number, bpm: number, beatsPer
  * Bar 1 if the count-in is still running.
  */
 export function punchInWhilePlaying(base: TimelineBase, ctxNow: number): { ctxTime: number; position: number } {
-  const position = Math.max(0, positionAt(base, ctxNow));
+  // A start (or a loop's return) may still be a moment ahead: then from there.
+  const position = Math.max(0, positionAt(base, Math.max(ctxNow, base.ctxTime)));
   return { ctxTime: ctxTimeAt(base, position), position };
 }
 

@@ -30,6 +30,10 @@ describe('punchInWhilePlaying', () => {
     expect(punchInWhilePlaying({ ctxTime: 10, position: 0 }, 13)).toEqual({ ctxTime: 13, position: 3 });
   });
 
+  it('waits for a start that is still ahead', () => {
+    expect(punchInWhilePlaying({ ctxTime: 10, position: 7 }, 9.8)).toEqual({ ctxTime: 10, position: 7 });
+  });
+
   it('waits for Bar 1 when pressed during the count-in', () => {
     expect(punchInWhilePlaying({ ctxTime: 10, position: -2 }, 10.5)).toEqual({ ctxTime: 12, position: 0 });
   });

@@ -1759,3 +1759,21 @@ Skullcandy Dime 3). A speaker has no microphone, so Chrome offered no Bluetooth 
 - Both had the same ID, so AWNN would have corrected one with the other's calibration, 133 ms off. On Android the ID now includes
   everything offered as a microphone. **Calibrations made on Android before this have to be made again.**
 - The Full test was stopped before its rounds, so whether a take can be shifted by the engine's stall is still not confirmed on a phone.
+
+## AI. One Start Point, No Corrections (2026-12-16)
+All tracks already ran on one clock, but `updatePosition()` compared each with the playhead 60 times a second and moved it when more than
+0.3 s apart. The playhead shows what is heard, so with an output delay above 0.3 s (Bluetooth) it moved tracks that were in time.
+Jumps shorter than 0.3 s moved the start point but not the tracks, and after longer ones clips still ahead kept their old start.
+- **Now** Play, jumps, loop returns and tempo changes give all clips and clicks one new start point (`startFrom`). Nothing is corrected
+  in between. After a jump the sound goes on for 0.05 s, then continues at the new place.
+- **Loops** return on the audio clock without a gap, clicks included *(past: when the playhead was seen past the end, clicks not moved)*.
+- **Tempo and signature**: clips, playhead and clicks move with the length of the first bar. Locked during a take and while the
+  microphone gets ready. Clips are not stretched.
+- **A moved clip** starts again from the existing start point, for nudges under 15 ms too. A clip that finishes loading joins in.
+- **Record** looks again whether playback runs after waiting for the microphone.
+- A tap on the timeline during a take does nothing *(past: MultiTrack's own click handler still jumped)*.
+- Clicks count fractions of a sample, so rounding no longer adds up at odd tempos.
+
+**Checks:** `schedule.test.ts` runs the real transport and player on a clock moved by hand (in CI). `test:sync` now imitates an output
+delay of 350 ms and a slow microphone. With that output delay the old build put the clip 350 ms off the clicks at every start. Not
+tried on a phone yet.
