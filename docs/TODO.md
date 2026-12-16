@@ -46,6 +46,13 @@ Complete rewrite of `tests/calibration-test/` with 6 tests and full infrastructu
 
 ## 🚧 Future
 
+### Found while reading all docs against the code (2026-12-16)
+- Changing BPM with clips does not ask first, the time signature does (spec: both). Ask, or change the spec?
+- `BpmInput` and `PlayheadSlider` are in the docs as features but not shown. Bring back or drop?
+- "Import MIDI" has no MIDI code behind it. Tempo from a MIDI file and marking the first beat was one of the first wishes.
+- Adding a clip rebuilds the whole player again, which §22 had removed. Check the cost on a phone.
+- `buffer-core.ts` is no longer a full mirror of the recorder worklet (`firstFrame`, `stoppedFrame`).
+
 ### Production Calibration Integration
 Convert test-bed algorithms into a unified calibration flow:
 - Per-device latency profiles (`deviceLatencyCache` in `useStore.ts`)
@@ -55,9 +62,9 @@ Convert test-bed algorithms into a unified calibration flow:
 - Visual calibration fallback for impossible cases
 
 ### Audit Cleanup (Parked)
-See `notes/audit-exploration-2026-05-31.md`. Priority items:
+See `context/audit-exploration-2026-05-31.md` (local only). Priority items:
 - Remove debug console.logs
-- Clean dead imports/unused selectors
+- Clean dead imports/unused selectors (ask first: some belong to plans, see `WORKING_MEMORY.md`)
 - Fix toolbar UI inconsistencies
 - Assess orphaned components
 - Fix stub/incomplete features

@@ -409,6 +409,8 @@ startPos = this.recordingStartTransportTime - latencySec;
 ## Postponed Changes
 
 ### 1. Rename Metronome Track ID from 'metronome' to '0'
+> Superseded 2026-12-16: the entry is to be removed, not renamed (`TODO.md`, Metronome Cleanup).
+
 **Why**: User asked "Is track ID for metronome '0'?" - currently it's 'metronome'.
 
 **Impact**: Would require updating 15+ files that reference `'metronome'` track ID.

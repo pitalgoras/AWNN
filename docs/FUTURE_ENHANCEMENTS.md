@@ -14,6 +14,12 @@ Long-press feedback chat with SidebarPanel shell, silent polling, cookie persist
 
 ## Still Future: Calibration Production Integration
 
+> **Updated 2026-12-16.** Done: profiles per audio setup (§AE, §AH), noticing a changed setup, opening the microphone steadily (§AG).
+> Built as a page, not in the app yet: the box test (`packages/audio-latency`), which replaces the sweep of tests below. Dropped: the clap test as
+> the main test (people clap tens of ms off the beat; nobody should have to keep time). Open: an automatic check during the
+> count-in, a warning for setups never measured. The list below is the plan of June 2026.
+
+
 The test-bed algorithms need to be converted into a unified calibration flow within the production app:
 - **Per-device latency profiles** — Store calibration results per device ID in `deviceLatencyCache` (already in `useStore.ts`)
 - **Platform-aware test selection** — Clap v2 as primary for Firefox (AEC-proof), MLS/beep for Chrome

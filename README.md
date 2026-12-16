@@ -12,7 +12,7 @@ AWNN is a web-based **Song Builder**: a multitrack recorder and lyrics editor fo
 - **Track Color Customization**: Integrated color picker for each track in the settings page, with default colors for vocal parts (Soprano, Alto, Tenor, Bass).
 - **Solo via Long-Press Mute**: Streamlined UI by removing solo buttons; solo is now activated by a long-press on any track's mute button.
 - **Responsive Layout**: Fully adaptive UI that scales to any screen size and orientation, with dynamic track heights and a proportional sidebar.
-- **AudioWorklet Recording**: Always-on rolling buffer (no MediaRecorder), optional 1-bar count-in, per-clip head, and per-device latency compensation with visual/automatic calibration.
+- **AudioWorklet Recording**: Always-on rolling buffer (no MediaRecorder), optional 1-bar count-in, per-clip head, and latency compensation per audio setup with visual/automatic calibration.
 - **Lyrics Builder**: Voice-tagged lyrics (`[S]`, `[A]`, `[T&B]`, `[ALL]`…), section tags, and a voice-activity heatmap.
 - **Project Files**: `.awnn` ZIP export/import (metadata + WAV per clip); settings and projects persisted in IndexedDB.
 - **Enhanced UI Controls**: Range sliders (Volume, Offset, Zoom) with larger hit areas and "click-to-jump" functionality.
@@ -26,7 +26,8 @@ For detailed information on features, specifications, and audio logic, please re
 - [Project Specifications](./docs/SPECS.md)
 - [Audio Engine & Interaction Logic](./docs/AUDIO_LOGIC_SPECS.md)
 - [Recording Logic](./docs/RECORDING_LOGIC.md)
-- [Single-Clock Migration (planned)](./docs/SINGLE_CLOCK_MIGRATION.md)
+- [Working Memory — state, plans and rules in short](./docs/WORKING_MEMORY.md)
+- [Single-Clock Migration (superseded)](./docs/SINGLE_CLOCK_MIGRATION.md)
 - [Architecture History — past designs & defaults](./docs/ARCHITECTURE_HISTORY.md)
 - [Calibration Test Harness](./docs/CALIBRATION_TEST.md)
 - [Development History](./docs/devhistory.md)

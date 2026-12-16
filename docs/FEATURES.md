@@ -98,8 +98,9 @@ This document tracks the features discussed, planned, implemented, and discarded
   - Offset newly recorded clips by subtracting a global latency value (e.g., in milliseconds) from their `startPosition` so visuals match the audio.
   - **Output Latency Compensation:** The visual playhead position is now compensated by the browser's `outputLatency`, ensuring the cursor matches the audible sound.
   - **Manual Track Nudge:** Each track has an `offset` property (in seconds) to manually shift its timing.
-  - **Compensation formula:** `outputLatency + baseLatency` (read from the AudioContext at stop time) + cached per-device calibration delta, or without calibration a `1.25 × outputLatency` hardware heuristic (60 ms if 0), + `extraLatencyMs` fine-tune. *(Past: manual global latency value; fixed `HW_COMP_MS` 730 → 230 → 171 ms.)*
-  - **Per-device profiles:** `deviceLatencyCache`, keyed by input device + rounded `outputLatency`; a `DeviceChangeBanner` prompts when the device changes.
+  - **Compensation formula:** the delay measured for this audio setup, used as it is, + `extraLatencyMs` fine-tune + the time the audio engine stood still since the microphone was opened. Only without calibration: a guess, `outputLatency + baseLatency` + `1.25 × outputLatency` (60 ms if 0). *(Past: the cached delta was added to the browser's figures; before that a manual global latency value; fixed `HW_COMP_MS` 730 → 230 → 171 ms.)*
+  - **Per-setup profiles:** `deviceLatencyCache`, keyed by microphone, output and processing (`setup.ts`, devhistory §AE, §AH); a `DeviceChangeBanner` prompts when the setup changes. *(Past: input device + rounded `outputLatency`.)*
+  - **Steady microphone (2026-12-16):** opened again once the sound route has settled, so that its delay stays the same (§AG).
   - **Raw Recording Mode:** Option to disable audio filtering during recording. Chrome uses `{ exact: false }` constraints + `goog*` WebRTC flags. Firefox uses all three constraints (`echoCancellation: false`, `noiseSuppression: false`, `autoGainControl: false`) with matching `sampleRate`. See `docs/FIREFOX_RAW_AUDIO_RESEARCH.md` for details.
   - **Calibration (`VisualCalibrationModal`):** Visual test (`VisualCalibrator` — user aligns recorded clicks) and automatic test (`LatencyCalibrator` — looping seeded white-noise probe at 5 descending levels, live `PROBE_CYCLE` stats, auto-stop when stable, cross-correlation per level). Uses the same browser-specific raw-audio constraints as the recording engine.
   - *(Past: single 500 ms triangular 1 kHz burst with 1 ms energy detection; then a 5-peak `[100, 140, 100, 100, 140]` ms pattern detector with ±25 ms tolerance.)*
@@ -120,7 +121,7 @@ This document tracks the features discussed, planned, implemented, and discarded
   - Delete individual clips; select clips via double-click.
 - [x] **Precise Clip Syncing Tool (`TakeBar`, formerly `SyncTool`; opened by double-click or long-press on a clip):**
   - +/- time offset buttons for fine-grained alignment.
-  - Loop playback around the selected clip for auditioning.
+  - Loop playback around the selected clip for auditioning. It returns without a gap, clicks included (2026-12-16); off during a take.
 - [x] **Envelope Visual Refinement:**
   - Visual hold lines (dashed) before the first node and after the last node to show effective volume levels.
 - [x] **Node Value Normalization:**
@@ -129,7 +130,7 @@ This document tracks the features discussed, planned, implemented, and discarded
   - **Pre-rendered WAV replaced** with live AudioWorklet click scheduler.
   - Zero drift (±1 sample at 44.1kHz), instant BPM changes, negligible memory (~2KB).
   - **ClickRenderer** renders sine-click `Float32Array` on main thread with baked gain.
-  - **metronome.worklet.js** — pure sample-placement engine. Tempo changes apply at next beat boundary, signature at next bar.
+  - **metronome.worklet.js** — pure sample-placement engine. Tempo and signature changes while playing move grid, clips and clicks together at once (2026-12-16), and are locked during a take. *(Past: tempo at the next beat, signature at the next bar; clips kept the old bar.)* Per-bar tempo is prepared in `barTempo`.
   - Metronome track removed from multitrack; sidebar shows only real audio tracks.
   - Bar/beat lines via `barLinesEnabled` TimelineGrid toggle.
   - Volume baked into samples at render time (no `GainNode`).
@@ -138,7 +139,7 @@ This document tracks the features discussed, planned, implemented, and discarded
   - 2-second hold on Record button removes last clip (undo). Playhead jumps to clip start, 200ms delay, clip removed.
   - Mute button during recording shows amber RotateCcw icon — tap cancels recording, pauses, seeks to recording start.
   - Play/Pause and Record buttons both stop recording AND pause playback.
-  - All seek paths (slider, double-click, container click) blocked during recording.
+  - All seek paths (slider, double-click, container click, and since 2026-12-16 MultiTrack's own click handler) blocked during recording.
   - No redo, no floating overlay.
 - [x] **Cues System:**
   - Add/Delete cues.
@@ -152,14 +153,14 @@ This document tracks the features discussed, planned, implemented, and discarded
   - Background preparation of the next/previous page using a "frame buffer" to optimize CPU spikes during scrolling.
 - [ ] **Playback Speed Controls:**
   - Add +25% and -25% speed adjustment buttons to the transport bar.
-  - Speed changes must apply seamlessly during active playback.
+  - Speed changes must apply seamlessly during active playback: give all clips and clicks a new start point with `MultiTrack.startFrom`.
 - [ ] **Bug Fixes (Pending):**
   - Playhead clock update continuously during playback/recording/scrolling.
   - Allow dragging selected clips into negative time and beyond total project length.
   - Narrower clip context menu, fine movement buttons in a sub-menu.
   - Envelope nodes hard-synced to parent clip during zoom/scroll.
   - Clip boundary detection during drag.
-  - **headLength changes in Advanced Settings don't take effect until page reload** — `headLength`, `startupDelayMs`, `bufferSafetyMs` missing from engine init effect dep array.
+  - ~~**headLength changes in Advanced Settings don't take effect until page reload**~~ — fixed: all three reach the engine through `updateConfig()`.
   - **Pre-roll recording doesn't show negative timeline during count-in** — `!state.isRecording` guard blocks `setRecordingMode(true)` in play/pause sync effect, preventing the scroll container from unlocking to show the PRE bar.
 
 - [x] **Calibration Test Harness (2026-06):**

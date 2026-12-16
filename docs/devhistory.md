@@ -1769,7 +1769,7 @@ Jumps shorter than 0.3 s moved the start point but not the tracks, and after lon
 - **Loops** return on the audio clock without a gap, clicks included *(past: when the playhead was seen past the end, clicks not moved)*.
 - **Tempo and signature**: clips, playhead and clicks move with the length of the first bar. Locked during a take and while the
   microphone gets ready. Clips are not stretched.
-- **A moved clip** starts again from the existing start point, for nudges under 15 ms too. A clip that finishes loading joins in.
+- **A moved clip** starts again from the existing start point, for nudges under 15 ms too. A clip added with the player's `addTrack()` joins in (the app rebuilds the player instead, so this does not apply today).
 - **Record** looks again whether playback runs after waiting for the microphone.
 - A tap on the timeline during a take does nothing *(past: MultiTrack's own click handler still jumped)*.
 - Clicks count fractions of a sample, so rounding no longer adds up at odd tempos.
@@ -1778,3 +1778,20 @@ Jumps shorter than 0.3 s moved the start point but not the tracks, and after lon
 **Checks:** `schedule.test.ts` runs the real transport and player on a clock moved by hand (in CI). `test:sync` now imitates an output
 delay of 350 ms and a slow microphone. With that output delay the old build put the clip 350 ms off the clicks at every start. Not
 tried on a phone yet.
+
+## AJ. Reading the Docs First, and a Working Memory (2026-12-16)
+**What went wrong:** `barTempo` was removed in §AI as unused code. `FEATURES.md`, `FUTURE_ENHANCEMENTS.md` and §K all say it is kept for tempo per bar. They had
+been searched for keywords, not read, although the user had asked for them to be read from the start.
+
+**Now**
+- `docs/WORKING_MEMORY.md`: short state, rules, plans with the code that waits for them, known gaps. `CLAUDE.md` imports it, so it is loaded in every session and
+  again when the context is compressed.
+- `CLAUDE.md` asks for reading all docs before the first change, and for updating history, docs, TODOs and memory with each change.
+- All docs, plans and histories were read and compared with the code. `addTrack()`, latency formula, tempo change, empty take and the recording generations were
+  out of date in `FEATURES`, `SPECS`, `AUDIO_LOGIC_SPECS`, `RECORDING_LOGIC`, `ARCHITECTURE_HISTORY`, both TODOs and `README`.
+
+**Found, not changed in the code** (in `TODO.md`): no question before a BPM change, two controls in the docs that are not shown, an "Import MIDI" button without MIDI, the
+full rebuild for every clip. `undoAndReRecord`, called dead in `CLAUDE.md`, is the base of the planned "Record same take again".
+
+**Effect of §AI on the plans:** one shared start point helps playback speed, Focus Mode and crossfade previews. Tempo per bar needs more than `barTempo`: the bar
+arithmetic in `timeline.ts`, the grid and `shiftTimeline` assume one tempo.

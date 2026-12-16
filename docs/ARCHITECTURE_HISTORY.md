@@ -5,7 +5,7 @@ older docs, commit messages and `devhistory.md` sections can be read in context.
 **Nothing in this file describes the current code** — for that, see
 `RECORDING_LOGIC.md`, `AUDIO_LOGIC_SPECS.md` and `SPECS.md`.
 
-Last reconciled against code: 2026-11-30 (branch `only1clock`); §9 added 2026-12-07.
+Last reconciled against code: 2026-12-16 for §1, §2 and §5 (branch `one-start-time`); the rest 2026-11-30; §9 added 2026-12-07.
 
 ---
 
@@ -21,8 +21,9 @@ unless stated otherwise.
 | 3 | May 2026 (§21) | **`audioOffset = −(headDuration + latencySec)`** applied at playback | Time→frame conversions lost precision; visual and audible positions disagreed. |
 | 4 | May 2026 (v0.9.0, `AUDIO_ENGINE_WORKLET_MIGRATION.md`) | **`performanceStartFrame`** from `punchInUserTime_Real`; `anchoredFrame = performanceStartFrame − floor(userTime × sr)`; `captureImmediately` flag; `playAt()` offset = `playedDuration + headLength − anchoredFrame/sr` | Double-counted the bar offset (`.opencode/plans/sync-fix-plan.md`): at clip start the offset clamped to 0 and played the wrong audio. |
 | 5 | May 2026 (§L) | **Relative `frameOffset`**: main thread sends `frameOffset = startupDelay + max(0, punchInUserTime − recordStartUserTime)`; worklet sets `_anchoredFrame = currentFrame + frameOffset`. `startPosition = punchInUserTime − headLength`. | Two clock readings (main-thread `ctx.currentTime` vs worklet `currentFrame`) disagree by up to 128 frames; `startupDelay` was an estimate, never measured; the worklet's anchor was ignored when placing the clip. |
-| 6 | Jun 2026 → **current** (§V) | **Absolute `recordingStartFrame`** computed on the main thread + **`timeError` reconciliation** at stop time | Still current — see `RECORDING_LOGIC.md`. Known flaw: if the worklet handles `START_RECORDING` after that frame has passed, `_flush()` can treat every chunk as "too old" and return `totalLength: 0` (the pause-during-recording bug). |
-| 7 | planned | **Single clock / deferred start** — worklet latches `_recordingStartFrame = currentFrame` itself on the first `process()` after `START_RECORDING` | See `SINGLE_CLOCK_MIGRATION.md`. Not yet implemented. |
+| 6 | Jun 2026 to 2026-12-15 (§V) | **Absolute `recordingStartFrame`** computed on the main thread + **`timeError` reconciliation** at stop time | The start of playback was an estimate, so clips were up to 577 ms off (§AB). *(The "pause-during-recording bug" was a stop during the count-in.)* |
+| 7 | never built | **Single clock / deferred start** — worklet latches `_recordingStartFrame = currentFrame` itself on the first `process()` after `START_RECORDING` | `SINGLE_CLOCK_MIGRATION.md`, superseded by 8: it would put clips with a count-in a bar late. |
+| 8 | 2026-12-15 → **current** (§AB) | **One start time** for tracks, clicks and recorder (`timeline.ts`); punch-ins from the transport's base; the head as really captured | See `RECORDING_LOGIC.md`. |
 
 ### Past `playAt()` offset formulas (`src/lib/multitrack/webaudio.ts`)
 
@@ -57,7 +58,7 @@ unless stated otherwise.
 | early | `globalLatencyMs + extraLatencyMs` (manual / single auto-calibration value) | `globalLatencyMs` setting no longer exists. |
 | May 2026 | `HW_COMP_MS = 730` | Accidentally absorbed the 500 ms `processorOptions.headLength` bug + ~230 ms real latency. |
 | May 2026 (§L) | `HW_COMP_MS = 230` → **`171`** | After fixing the head bug and propagating `outputLatency + baseLatency` separately. |
-| **current** (since `51855c8`, 2026-05-25) | `defaultHWCompMs(outputLatencyMs)` = `60` if `outputLatency` is 0 (Firefox), else `round(1.25 × outputLatencyMs)` | In `RecordingEngine.ts`. Cached per-device profiles take precedence. |
+| **current** (since `51855c8`, 2026-05-25), only for setups never calibrated | `defaultHWCompMs(outputLatencyMs)` = `60` if `outputLatency` is 0 (Firefox), else `round(1.25 × outputLatencyMs)` | In `latencyComp.ts`. A measured delay is used as it is, without the browser's figures (§AE). *(Past: added to them.)* |
 | proposed (`context/audio-sync-plan.md`) | `round(1.9 × outputLatencyMs + baseLatencyMs)` | Not implemented. |
 
 Other past latency behaviour:

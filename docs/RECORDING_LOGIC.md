@@ -47,7 +47,7 @@
 - `STOP_RECORDING` → next `process()`: `_pushAccumulator()` then `_flush()`:
   - `headCutoffFrame = _recordingStartFrame − floor(headLength × sampleRate)`
   - chunks entirely before `headCutoffFrame` are dropped, partially overlapping chunks are cut, the rest is concatenated
-  - posts `RECORDING_STOPPED { audioData, anchoredFrame, rollingOffset, sessionId }`
+  - posts `RECORDING_STOPPED { audioData, anchoredFrame, firstFrame, stoppedFrame, rollingOffset, sessionId }`
 - `src/audio/recording/buffer-core.ts` is a pure-TS mirror of this flush logic with unit tests — keep the two in sync.
 
 ### Stop (`RecordingEngine.handleAudioWorkletStop`)
@@ -86,7 +86,7 @@ clips disagree by more than 1 ms. `timeline.test.ts` covers the arithmetic in `n
 2. `WebAudioPlayer.restart()` starts each clip from the shared start point; at the clip's start the offset is 0 — the whole buffer plays from position 0, head first. `_anchoredFrame` / `_headLength` on the player are metadata only.
 3. **One start point for everything** (`MultiTrack.startFrom`, devhistory §AI): Play, a jump, a loop's return and a tempo change give all
    clips the same new start, 0.05 s ahead (0.1 s for Play), and the `schedule` event gives it to the clicks. Between these moments
-   nothing is corrected: all tracks run on one clock. A clip that is moved or finishes loading joins the existing start point.
+   nothing is corrected: all tracks run on one clock. A moved clip joins the existing start point (so does one added with `addTrack()`, which the app does not use now).
 4. The playhead shows what is *heard* (rendered position − `outputLatency`); it never moves a track.
 5. Loops return on the audio clock, scheduled up to 0.3 s ahead, without a gap. Recording switches the loop off for the take.
 6. Tempo and time signature cannot change during a take or while the microphone gets ready.
