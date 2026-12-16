@@ -1786,12 +1786,21 @@ been searched for keywords, not read, although the user had asked for them to be
 **Now**
 - `docs/WORKING_MEMORY.md`: short state, rules, plans with the code that waits for them, known gaps. `CLAUDE.md` imports it, so it is loaded in every session and
   again when the context is compressed.
-- `CLAUDE.md` asks for reading all docs before the first change, and for updating history, docs, TODOs and memory with each change.
+- `CLAUDE.md` asks for reading the sections about the subject before changing its code *(for a few hours: all docs; the user found that too much for every session)*, and for updating history, docs, TODOs and memory with each change.
 - All docs, plans and histories were read and compared with the code. `addTrack()`, latency formula, tempo change, empty take and the recording generations were
   out of date in `FEATURES`, `SPECS`, `AUDIO_LOGIC_SPECS`, `RECORDING_LOGIC`, `ARCHITECTURE_HISTORY`, both TODOs and `README`.
 
-**Found, not changed in the code** (in `TODO.md`): no question before a BPM change, two controls in the docs that are not shown, an "Import MIDI" button without MIDI, the
+**Found, not changed in the code** (in `TODO.md`): no question before a BPM change (fixed, §AK), two controls in the docs that are not shown, an "Import MIDI" button without MIDI, the
 full rebuild for every clip. `undoAndReRecord`, called dead in `CLAUDE.md`, is the base of the planned "Record same take again".
 
 **Effect of §AI on the plans:** one shared start point helps playback speed, Focus Mode and crossfade previews. Tempo per bar needs more than `barTempo`: the bar
 arithmetic in `timeline.ts`, the grid and `shiftTimeline` assume one tempo.
+
+## AK. One Question for a Tempo Change (2026-12-16)
+Decision: with clips in the song, ask once before the tempo changes, when the adjusting is finished.
+- **Before:** the BPM buttons and slider changed the tempo at every step without a question. Another **time signature did nothing at all**: its question
+  was stored but never shown. (§AJ first said that the signature asks. Wrong, it was read too quickly.)
+- **Now:** in the tempo dialog, changes are collected ("now 120" stays beside the new number) and nothing in the song moves. Closing the dialog asks once for both, with
+  "Change to …" and "Keep …"; closing the question goes back to the dialog. Without clips every step applies at once, as before.
+- **Plans:** the question belongs to one tempo for the whole song. With tempo per bar (`barTempo`) it has to say from which bar.
+- **Checks:** `test:sync` adjusts three times, closes, keeps, then changes tempo and signature while playing, and compares clip and clicks.

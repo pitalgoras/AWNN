@@ -2,11 +2,11 @@
 
 This file provides guidance to Claude Code (claude.ai/code) when working with code in this repository.
 
-## Every session: read first, write as you go
+## Every session: read what concerns the subject, write as you go
 
 @docs/WORKING_MEMORY.md
 
-The file above is loaded with this one. Follow its "Every session" steps: read all the docs before the first code change, check every change against the plans,
+The file above is loaded with this one. Follow its "Every session" steps: read the doc sections about the subject before changing its code, check every change against the plans,
 and update `docs/devhistory.md`, the affected docs, the TODOs and the working memory together with the change.
 
 ## Project

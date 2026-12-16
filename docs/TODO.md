@@ -47,7 +47,9 @@ Complete rewrite of `tests/calibration-test/` with 6 tests and full infrastructu
 ## 🚧 Future
 
 ### Found while reading all docs against the code (2026-12-16)
-- Changing BPM with clips does not ask first, the time signature does (spec: both). Ask, or change the spec?
+- ~~Changing BPM with clips does not ask first~~ — done: one question for tempo and signature when the dialog is closed (§AK)
+- Calibration is only asked for when the setup changes while AWNN is open (banner, 6 s). Missing: at start-up or after the first take with a
+  setup never calibrated. Waiting for the user's decision.
 - `BpmInput` and `PlayheadSlider` are in the docs as features but not shown. Bring back or drop?
 - "Import MIDI" has no MIDI code behind it. Tempo from a MIDI file and marking the first beat was one of the first wishes.
 - Adding a clip rebuilds the whole player again, which §22 had removed. Check the cost on a phone.

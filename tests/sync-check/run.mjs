@@ -284,10 +284,33 @@ try {
         // Another tempo while playing, through the dialog.
         await press(REWIND); await sleep(600); // the loop may have ended past the clip
         await press(`[...document.querySelectorAll('span')].find((x) => x.textContent === 'BPM')`); await sleep(400); await events();
-        await run(`(() => { const i = [...document.querySelectorAll('input[type=range]')].find((x) => x.max === '250'); Object.getOwnPropertyDescriptor(HTMLInputElement.prototype, 'value').set.call(i, '100'); i.dispatchEvent(new Event('input', { bubbles: true })); })()`);
-        await sleep(900);
+        const setTempo = (v) => run(`(() => { const i = [...document.querySelectorAll('input[type=range]')].find((x) => x.max === '250'); Object.getOwnPropertyDescriptor(HTMLInputElement.prototype, 'value').set.call(i, '${v}'); i.dispatchEvent(new Event('input', { bubbles: true })); })()`);
+        const button = (text) => `[...document.querySelectorAll('button')].find((b) => b.textContent.startsWith('${text}'))`;
+        const heading = (text) => `[...document.querySelectorAll('h2')].find((h) => h.textContent === '${text}')`;
+        const closeDialog = async () => { await press(`${heading('Tempo and Time Signature')}.parentElement.querySelector('button')`); await sleep(300); };
+        const asks = () => run(`!!(${heading('Change the tempo?')})`);
+        const openDialog = async () => { await press(`[...document.querySelectorAll('span')].find((x) => x.textContent === 'BPM')`); await sleep(400); };
+        const starts = (list) => list.filter((e) => e.type === 'START_AT').length;
+
+        // With clips: nothing changes while adjusting, one question on closing.
+        for (const v of [110, 105, 100]) { await setTempo(v); await sleep(150); }
+        check(starts(await events()) === 0 && !(await asks()), 'tempo with clips: nothing changes and nothing asks while adjusting');
+        await closeDialog();
+        check(await asks(), 'tempo with clips: one question when the dialog is closed');
+        await press(button('Keep 120 BPM')); await sleep(400);
+        check(starts(await events()) === 0 && !(await asks()) && !(await run(`!!(${heading('Tempo and Time Signature')})`)), 'tempo with clips: "Keep" changes nothing and closes');
+        await openDialog(); await closeDialog();
+        check(!(await asks()), 'tempo with clips: no question when nothing was changed');
+        await press(REWIND); await sleep(600);
+        await openDialog(); await setTempo(100); await sleep(100); await closeDialog(); await events();
+        await press(button('Change to 100 BPM')); await sleep(900);
         bar = 2.4; beat = 0.6;
         together('slow output, 120 to 100 bpm while playing', await events());
+        await press(REWIND); await sleep(600);
+        await openDialog(); await press(button('3/4')); await sleep(100); await closeDialog(); await events();
+        await press(button('Change to 3/4')); await sleep(900);
+        bar = 1.8;
+        together('slow output, 4/4 to 3/4 while playing', await events());
         await press(PLAY);
     }
 

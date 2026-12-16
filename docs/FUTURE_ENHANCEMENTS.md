@@ -61,7 +61,7 @@ The worklet would need a new method handler that stores the timeline and switche
 
 ### 3. BPM changes with existing audio clips
 
-Currently, changing BPM after clips are laid down shows a confirmation modal ("will NOT stretch existing audio clips — grid only"). This is correct for the current grid-only behavior. Future: per-bar BPM timeline means clips snap to the correct bar regardless of tempo at that point. No stretching needed — the clip's `startPosition` in UserTime maps to the correct RealTime via the BPM timeline.
+Currently, changing BPM or signature after clips are laid down asks once, when the tempo dialog is closed (grid only, clips are not stretched). This is correct for the current grid-only behavior. Future: per-bar BPM timeline means clips snap to the correct bar regardless of tempo at that point. No stretching needed — the clip's `startPosition` in UserTime maps to the correct RealTime via the BPM timeline.
 
 ### 3. Visual beat indicator
 

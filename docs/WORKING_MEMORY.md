@@ -5,15 +5,25 @@ again after the context is compressed. **It points to the docs, it does not repl
 old lines, don't pile up. Last updated: 2026-12-16.
 
 ## Every session
-1. **Before the first code change, read all the docs**, the live ones first: `FEATURES`, `FUTURE_ENHANCEMENTS`, `TODO` (here and in the
-   root), `SPECS`, `AUDIO_LOGIC_SPECS`, `RECORDING_LOGIC`, `ADAPTIVE_UI_CRITERIA`, `LYRICS_VOICING_WORKFLOW`, `CALIBRATION_TEST`,
-   `webaudio-quirks/`, `packages/audio-latency/README`, then `devhistory` (newest sections first), `ARCHITECTURE_HISTORY`, the plans
-   (`docs/plans/`, `.opencode/plans/`, `context/`) and the older logs. A keyword search is not reading.
+1. **Before the first code change on a subject, read the sections about it** (map below): whole sections, not keyword hits. Not all docs
+   every time *(past rule, for a few hours on 2026-12-16)*. Always: this file and the newest `devhistory` section.
 2. **Before each change**, look in "Planned" below and in those docs for anything it touches. Say so before coding.
 3. **Never remove code that looks unused without asking.** It may belong to a plan (that is how `barTempo` was lost for a day).
 4. **With each change, not afterwards:** add to `devhistory.md` (what, why, how checked, what is not checked), correct every doc it makes
    wrong (old behaviour stays as *(Past: …)*), tick or add TODOs, and update this file.
 5. After the context is compressed: read this file and the newest `devhistory` section again before going on.
+
+| Subject | Read |
+|---|---|
+| Recording, sync, playback | `RECORDING_LOGIC`, `AUDIO_LOGIC_SPECS` §3–4, `devhistory` §AB, §AF–AI |
+| Latency, calibration, devices | `devhistory` §AC–AH, `packages/audio-latency/README`, `webaudio-quirks/`, `CALIBRATION_TEST`, `FUTURE_ENHANCEMENTS` (calibration) |
+| Metronome, tempo | `AUDIO_LOGIC_SPECS` §3, `FUTURE_ENHANCEMENTS` (metronome), `devhistory` §J, §K, §AI |
+| Raw audio, Firefox, iOS | `RAW_AUDIO_WIZARD`, `FIREFOX_RAW_AUDIO_RESEARCH` |
+| Lyrics | `LYRICS_VOICING_WORKFLOW`, `devhistory` §X–AA |
+| Layout, toolbars | `ADAPTIVE_UI_CRITERIA` (first section), `devhistory` §Q, §R, §AA |
+| Clips: overlap, crossfade, trimming | `AUDIO_LOGIC_SPECS` P1–P3, `SPECS` (Clip Consolidation) |
+| Structure, performance | `docs/plans/`, `PERFORMANCE_PLAN`, `RINGBUF_ANALYSIS` |
+| Every subject | its entries in `FEATURES` and both TODOs; `ARCHITECTURE_HISTORY` for what was tried before |
 
 ## Where things stand
 - Branch `one-start-time` (not merged): one start time (§AB), Device Check and box test (§AC, §AD), calibration per setup (§AE), steady
@@ -60,7 +70,8 @@ Check this before changing or removing anything nearby. Details: `FUTURE_ENHANCE
 | Paged waveforms, canvas grid, splitting `useAudioEngine` | `docs/plans/`, `PERFORMANCE_PLAN.md` |
 
 ## Known gaps between docs and code (found 2026-12-16)
-- Changing BPM with clips should ask first ("grid only, clips are not stretched"). Only the time signature asks; the BPM dialog's buttons do not.
+- AWNN asks for a calibration only when the setup changes while it is open, for 6 seconds. A setup never calibrated at start-up gives no
+  warning; a change the browser does not show (another Bluetooth speaker on Android) gives none either.
 - `BpmInput` (typing, scrubbing, arrow keys) and `PlayheadSlider` are described as features but not shown anywhere.
 - Adding a clip rebuilds the whole player (`trackStructureHash`), although §22 replaced that by `addTrack()`. The app does not call the
   player's `addTrack()` now.
