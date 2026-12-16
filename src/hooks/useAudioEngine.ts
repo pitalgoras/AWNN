@@ -110,7 +110,8 @@ const {
     const beatsPerBar = timeSignature?.[0] || 4;
     const base = { ...start, rate: mt.getAudioRate() };
     const { frame, beatIndex } = nextBeat(base, Math.max(start.position, positionAt(base, ctx.currentTime)), bpm || 120, beatsPerBar, ctx.sampleRate);
-    metronome.startAt(frame, beatIndex, beatsPerBar, ctx.sampleRate * 60 / (bpm || 120), Math.round(start.ctxTime * ctx.sampleRate));
+    const framesPerBeat = ctx.sampleRate * 60 / (bpm || 120);
+    metronome.startAt(frame, beatIndex, beatsPerBar, [{ bpm: bpm || 120, framesPerBeat }], Math.round(frame - beatIndex * framesPerBeat), Math.round(start.ctxTime * ctx.sampleRate));
   };
 
   // Initialize and update audio engines

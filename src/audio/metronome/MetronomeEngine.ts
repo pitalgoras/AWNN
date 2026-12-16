@@ -62,10 +62,19 @@ export class MetronomeEngine {
 
   /**
    * From `switchFrame` on, clicks follow this beat; the clicks before it go on until then.
+   * `barTempo` has one entry per bar, from the bar of the first click; after the last one
+   * its tempo goes on. The app sends one entry until per-bar tempo is built. Its
    * `framesPerBeat` is exact, not rounded.
    */
-  startAt(nextBeatFrame: number, beatIndex: number, beatsPerBar: number, framesPerBeat: number, switchFrame: number): void {
-    this.node?.port.postMessage({ type: 'START_AT', nextBeatFrame, beatIndex, beatsPerBar, framesPerBeat, switchFrame });
+  startAt(
+    nextBeatFrame: number,
+    beatIndex: number,
+    beatsPerBar: number,
+    barTempo: Array<{ bpm: number; framesPerBeat: number }>,
+    barStartFrame: number,
+    switchFrame: number,
+  ): void {
+    this.node?.port.postMessage({ type: 'START_AT', nextBeatFrame, beatIndex, beatsPerBar, barTempo, barStartFrame, switchFrame });
   }
 
   resetToFrame(frame: number): void {

@@ -15,6 +15,9 @@ class MetronomeWorklet extends AudioWorkletProcessor {
     this.currentClick = null;
     this.currentClickOffset = 0;
     this.currentClickRemaining = 0;
+    // Per-bar tempo: planned feature (docs/FUTURE_ENHANCEMENTS.md), one entry for now.
+    this.barTempo = [];
+    this.barStartFrame = 0;
     this.exactBeat = 0; // nextBeatFrame before rounding, so that rounding never adds up
     this.next = null; // a new start, waiting for its frame
 
@@ -70,6 +73,8 @@ class MetronomeWorklet extends AudioWorkletProcessor {
             beatIndex: this.beatIndex,
             beatCount: this.beatCount,
             beatsPerBar: this.beatsPerBar,
+            barStartFrame: this.barStartFrame,
+            barTempoCount: this.barTempo.length,
             hasClicks: this.downbeatSamples != null && this.offbeatSamples != null,
           });
           break;
@@ -93,7 +98,9 @@ class MetronomeWorklet extends AudioWorkletProcessor {
         this.nextBeatFrame = this.exactBeat = this.next.nextBeatFrame;
         this.beatIndex = this.next.beatIndex || 0;
         this.beatsPerBar = this.next.beatsPerBar || this.beatsPerBar;
-        this.framesPerBeat = this.next.framesPerBeat;
+        this.barTempo = this.next.barTempo || [];
+        this.barStartFrame = this.next.barStartFrame || 0;
+        this.framesPerBeat = this.barTempo[0]?.framesPerBeat || this.framesPerBeat;
         this.pendingFramesPerBeat = this.pendingBeatsPerBar = null;
         this.enabled = true;
         this.next = null;
@@ -103,6 +110,14 @@ class MetronomeWorklet extends AudioWorkletProcessor {
 
       if (samplesUntilBeat <= 0) {
         const isDownbeat = this.beatIndex % this.beatsPerBar === 0;
+
+        // Bar crossing: apply per-bar tempo from barTempo array
+        if (this.barStartFrame > 0 && this.barTempo.length > 0) {
+          const barIndex = Math.floor(this.beatIndex / this.beatsPerBar);
+          if (barIndex < this.barTempo.length) {
+            this.framesPerBeat = this.barTempo[barIndex].framesPerBeat;
+          }
+        }
 
         if (isDownbeat && this.pendingBeatsPerBar != null) {
           this.beatsPerBar = this.pendingBeatsPerBar;
