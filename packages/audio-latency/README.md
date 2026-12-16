@@ -49,7 +49,7 @@ How unique the IDs are, from Chromium's source (2026-12). Firefox and Safari hav
 - Android's names describe a way of routing a call, not a microphone: "Headset earpiece" is the phone's own microphone.
   `describeMic()` puts them in plain words.
 - **Android does not name the output.** The ID therefore includes everything offered as a microphone. A Bluetooth device that
-  offers none (a speaker, or earbuds connected for media only) cannot be told from the phone's own speaker.
+  offers none, such as a speaker, cannot be told from the phone's own speaker, or from another such device.
 - **Open:** telling two Bluetooth headsets apart on Android. The reported latency is no fingerprint: with the same earbuds
   it was 21 to 285 ms. It follows the route: about 21 with the Bluetooth microphone on, about 278 with the phone's.
 

@@ -74,7 +74,7 @@ export function identifySetup(devices: DeviceLike[], processing: boolean, opened
   // Where the browser does not tell which one is in use, any change in the list counts as another setup.
   const all = (list: DeviceLike[]) => `any of ${list.map((d) => d.deviceId).sort().join(',')}`;
   // Android names no output at all. What it offers as microphones is the only trace of it: the same
-  // phone microphone had 509 ms with Bluetooth earbuds in that list and 376 ms without.
+  // phone microphone had 509 ms with Bluetooth earbuds and 376 ms with a Bluetooth speaker.
   const typeOnly = isAndroidList(inputs);
   const out = typeOnly ? `with ${inputs.map((d) => d.deviceId).sort().join(',')}` : output?.deviceId ?? (outputs.length ? all(outputs) : 'with microphone');
   const names = [mic ? describeMic(mic, devices).name : 'Microphone', output?.label].filter((n, i, a): n is string => !!n && a.indexOf(n) === i);
