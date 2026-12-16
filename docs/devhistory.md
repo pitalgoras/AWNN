@@ -1739,7 +1739,10 @@ is extra, and it grows by the time the engine stood still, which the two clocks 
   opened again first.
 - While nothing plays or records, the microphone is opened again in the background after a stall, or after a change of device.
 - It stays open for 10 minutes without use *(past: 15 s)*.
-- With the count-in off, Record waited 0.6 s every time to fill the head buffer. Now only for what is missing.
+- With the count-in off, Record waited 0.6 s every time to fill the head buffer. Now only for what is missing. **The head itself is
+  untouched**: it is a feature, the sound kept from before the punch-in. With a full buffer it now holds what was sung just *before*
+  pressing Record. `npm run test:sync` fails if any take has less than the full head.
+- Changing tempo, count-in, head length or the fine-tuning no longer closes the recorder and its microphone.
 - The calibration slider goes to 650 ms *(past: 500)*.
 
 Built app in Chromium, imitating Android, count-in off: 0.1 s from Record to recording between takes, also right after a 60 ms stall

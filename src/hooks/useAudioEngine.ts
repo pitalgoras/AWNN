@@ -47,6 +47,8 @@ export function useAudioEngine() {
   const isPreRollingRef = useRef(false);
   const welcomeBeepRef = useRef<WelcomeBeep | null>(null);
   const setupKeyRef = useRef<string | null>(null);
+  // The recording engine outlives changes of tempo: it must always seek with the current one.
+  const seekToRef = useRef<((userTime: number, allowPreRoll?: boolean) => void) | null>(null);
   const [multitrack, setMultitrack] = useState<MultiTrack | null>(null);
   
   // Engine refs for modular audio architecture
@@ -164,7 +166,7 @@ const {
         },
         onSeekTo: (time, allowNegative) => {
           console.log('callback: seekTo', { time, allowNegative });
-          seekTo(time, allowNegative);
+          seekToRef.current?.(time, allowNegative);
         },
         getStoreState: () => useStore.getState(),
         // Synchronous, not through the isPlaying effect: the recorder, the tracks and
@@ -220,16 +222,20 @@ const {
     }
 
     return () => {
-      if (recordingEngineRef.current) {
-        recordingEngineRef.current.cleanup();
-        recordingEngineRef.current = null;
-      }
       if (metronomeEngineRef.current) {
         metronomeEngineRef.current.cleanup();
         metronomeEngineRef.current = null;
       }
     };
   }, [rawRecordingMode, extraLatencyMs, preRollMode, headLength, startupDelayMs, bufferSafetyMs, bpm, timeSignature]);
+
+  // Settings reach the recording engine through updateConfig() above. It is only closed
+  // with the app. (Past: every change of tempo, count-in or head length closed it and its
+  // microphone, so the next take had to wait for both.)
+  useEffect(() => () => {
+    recordingEngineRef.current?.cleanup();
+    recordingEngineRef.current = null;
+  }, []);
 
   // Separate effect to update isPlaying without destroying audioWorkletNode
   useEffect(() => {
@@ -274,7 +280,8 @@ const {
       timer = setTimeout(refresh, 1000);
     };
 
-    setupKeyRef.current = null; // switching raw recording is not a device change
+    if (setupKeyRef.current !== null) recordingEngineRef.current?.deviceChanged(); // raw recording switched: another microphone setup
+    setupKeyRef.current = null; // but not a change of device to tell about
     void refresh();
     navigator.mediaDevices?.addEventListener('devicechange', debouncedRefresh);
     return () => {
@@ -1230,6 +1237,8 @@ const {
     // setTime() has moved the transport's base; re-align the clicks to it.
     if (metronomeEnabled && useStore.getState().isPlaying) startClicks(realTime);
   }, [bpm, timeSignature, setCurrentTime, metronomeEnabled]);
+
+  seekToRef.current = seekTo;
 
   const startRecording = useCallback(async (trackId: string) => {
     if (!recordingEngineRef.current) {

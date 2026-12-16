@@ -18,6 +18,8 @@ const DIST = path.resolve(process.argv[2] ?? 'dist');
 const BAR = 2; // default song: 120 bpm, 4/4
 const MAX_SCHEDULE_MS = 1;
 const MAX_CLICK_MS = 0.5;
+/** Default head: the sound kept from before the punch-in. It must never be cut short. */
+const HEAD_S = 0.5;
 const sleep = (ms) => new Promise((r) => setTimeout(r, ms));
 
 const chrome = [process.env.CHROME_PATH, 'chromium', 'chromium-browser', 'google-chrome', 'google-chrome-stable']
@@ -154,6 +156,7 @@ try {
         const placed = clip.startPos + clip.headLength + clip.latencyCompMs / 1000;
         const real = clip.anchoredFrame / rec.sr - startedAt - BAR;
         check(Math.abs(placed - real) * 1000 < MAX_SCHEDULE_MS, `${name}: clip is ${((placed - real) * 1000).toFixed(2)} ms from where it was recorded`);
+        check(Math.abs(clip.headLength - HEAD_S) < 0.001, `${name}: head of ${clip.headLength.toFixed(3)} s kept`);
         const onsets = await run(`(${clickOnsets})()`);
         const errors = onsets.map((o) => { const t = clip.startPos + clip.latencyCompMs / 1000 + o; return (t - Math.round(t / 0.5) * 0.5) * 1000; }).sort((a, b) => a - b);
         check(errors.length >= 3 && errors.every((e) => Math.abs(e) < MAX_CLICK_MS), `${name}: ${errors.length} recorded clicks, ${errors[0]?.toFixed(2)} to ${errors.at(-1)?.toFixed(2)} ms from the beat`);
@@ -191,6 +194,28 @@ try {
         const startedAt = trackStart(await events());
         await press(REC); await sleep(4000); await press(REC); await sleep(1500);
         await checkClip('record during the count-in of playback', await events(), startedAt);
+        await rewind();
+    }
+    {
+        // Count-in off: Record may start at once, but only with a full head behind it.
+        const COUNT_IN = `[...document.querySelectorAll('button')].find((b) => b.title.startsWith('Count-in'))`;
+        for (let i = 0; i < 4 && !(await run(`/none/i.test(${COUNT_IN}.title)`)); i++) { await press(COUNT_IN); await sleep(200); }
+        check(await run(`/none/i.test(${COUNT_IN}.title)`), 'count-in switched off');
+        await events();
+        for (const [name, pause] of [['after a pause', 3000], ['again at once', 120], ['again after 0.3 s', 300]]) {
+            await sleep(pause);
+            const pressed = Date.now();
+            await press(REC);
+            while (!(await run(`window.__sync.some((e) => e.type === 'START_RECORDING')`)) && Date.now() - pressed < 5000) await sleep(10);
+            const waited = Date.now() - pressed;
+            await sleep(1600); await press(REC);
+            let list = [];
+            for (let t = 0; t < 2000 && !list.some((e) => e.type === 'CLIP'); t += 50) { await sleep(50); list = list.concat(await events()); }
+            const head = list.find((e) => e.type === 'CLIP')?.headLength;
+            check(Math.abs(head - HEAD_S) < 0.001, `count-in off, ${name}: head of ${head?.toFixed(3)} s kept, recording ${waited} ms after the press`);
+            check(waited < 900, `count-in off, ${name}: no waiting for the microphone, although a setting was changed`);
+        }
+        for (let i = 0; i < 4 && !(await run(`/always/i.test(${COUNT_IN}.title)`)); i++) { await press(COUNT_IN); await sleep(200); }
         await rewind();
     }
     for (const [name, wait] of [['early', 900], ['just before the punch-in', 1900]]) {
