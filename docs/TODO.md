@@ -62,3 +62,11 @@ See `notes/audit-exploration-2026-05-31.md`. Priority items:
 - Assess orphaned components
 - Fix stub/incomplete features
 - Fix stale docs (devhistory.md section P is now updated)
+
+### Metronome Cleanup
+The metronome was once a pre-rendered track. The `tracks` entry with id `metronome` is left over from that and only holds the click's
+volume and mute.
+- Move volume and mute to their own settings in the store; use them in the header button, `MetronomeModal` and `useAudioEngine`
+- Remove the entry from the default tracks and from song loading, and the `!== 'metronome'` filters in about 15 files
+- Older saved songs must still load: take volume and mute from their entry, then drop it
+- Not part of this: `barTempo` in the worklet stays, it is for per-bar tempo (`FUTURE_ENHANCEMENTS.md`)

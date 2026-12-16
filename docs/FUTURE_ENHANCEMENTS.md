@@ -46,6 +46,11 @@ worklet.port.postMessage({
 });
 ```
 
+**Already there (keep it):** `START_AT` carries `barTempo[]`, one `{ bpm, framesPerBeat }` per bar, and the worklet changes tempo at
+each bar line; `metronome-worklet.test.ts` checks it. The app sends one entry. **Still missing:** a time signature per bar
+(`barTimeSig`, no code yet); entries picked by the bar of the *song* (they now count from the bar where playback starts, so after a
+jump the list must be cut to begin there); and bar positions in `timeline.ts`, the grid and the clips, which assume one tempo.
+
 The worklet would need a new method handler that stores the timeline and switches BPM/sig at the correct bar boundary. Main thread: store timeline in a store field, reuse existing cues UI for editing (snap BPM cues to nearest beat, signature cues to nearest bar).
 
 ### 3. BPM changes with existing audio clips

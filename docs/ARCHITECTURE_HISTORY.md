@@ -93,7 +93,7 @@ pattern → clap v2 looping 2-worklet chunks). See `CALIBRATION_TEST.md` and
 | 2 | 10-minute pre-rendered buffer — severe memory/jitter problems, reverted |
 | 3 | Pre-rendered 1-bar click WAV appended per bar, shown as a thin (40 px) `'metronome'` track in the multitrack, `headLength = 0`, debounced (500 ms) regeneration on BPM change |
 | 4 | AudioWorklet with private `this.currentFrame` — drifted when Chromium skipped render quanta (§J) |
-| **current** | `metronome.worklet.js` using global `currentFrame`, `START_AT { nextBeatFrame, beatIndex, beatsPerBar, barTempo[], barStartFrame }` (§K); clicks rendered by `ClickRenderer`; the `'metronome'` track still exists in store data but is not rendered as a waveform |
+| **current** | `metronome.worklet.js` using global `currentFrame`, `START_AT { nextBeatFrame, beatIndex, beatsPerBar, barTempo[], barStartFrame, switchFrame }` (§K, `switchFrame` added in §AI); clicks rendered by `ClickRenderer`; the `'metronome'` entry in the store's `tracks` is a leftover of step 3 that only holds the click's volume and mute |
 
 ---
 

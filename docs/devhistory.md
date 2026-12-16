@@ -1773,6 +1773,7 @@ Jumps shorter than 0.3 s moved the start point but not the tracks, and after lon
 - **Record** looks again whether playback runs after waiting for the microphone.
 - A tap on the timeline during a take does nothing *(past: MultiTrack's own click handler still jumped)*.
 - Clicks count fractions of a sample, so rounding no longer adds up at odd tempos.
+- `barTempo` was removed here by mistake and restored the same day: it is the base for the planned per-bar tempo. Now under test.
 
 **Checks:** `schedule.test.ts` runs the real transport and player on a clock moved by hand (in CI). `test:sync` now imitates an output
 delay of 350 ms and a slow microphone. With that output delay the old build put the clip 350 ms off the clicks at every start. Not
