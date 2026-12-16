@@ -19,12 +19,13 @@
   label { display: block; margin-top: 12px; font-size: 15px; color: #d4d4d8; }
   label.check { display: flex; gap: 10px; align-items: center; min-height: 44px; } label.check input { width: 22px; height: 22px; }
   .mic { border-top: 1px solid #27272a; margin-top: 14px; padding-top: 12px; } .mic b { display: block; }
-  .row { display: flex; gap: 8px; } .row button { flex: 1; }
+  .row { display: grid; grid-template-columns: 1fr 1fr; gap: 8px; } .row button { margin-top: 0; } .row { margin-top: 10px; }
   ul { list-style: none; padding: 0; margin-top: 10px; } .ok::before { content: '✓ '; color: #86efac; } .bad { color: #fca5a5; } .bad::before { content: '✗ '; }
   .result { border-top: 1px solid #27272a; margin-top: 12px; padding-top: 10px; font-size: 14px; white-space: pre-line; color: #d4d4d8; }
   .warn { color: #facc15; } .note { font-size: 13px; overflow-wrap: anywhere; } a { color: #93c5fd; }
   dialog { border: 0; padding: 24px 20px; width: 100vw; max-width: 560px; height: 100dvh; max-height: 100dvh; margin: 0 auto; background: #18181b; color: #e4e4e7; }
   dialog[open] { display: flex; flex-direction: column; } dialog h2 { font-size: 24px; line-height: 1.25; } dialog p { font-size: 18px; margin-top: 12px; white-space: pre-line; }
+  #meter { margin-top: 24px; } #meter[hidden] { display: none; } #meter div { height: 28px; border-radius: 8px; background: #27272a; overflow: hidden; } #meter i { display: block; height: 100%; width: 0; background: #eab308; } #meter.good i { background: #22c55e; }
   #step-buttons { margin-top: auto; padding-top: 20px; } #step-buttons button { min-height: 56px; font-size: 18px; }
 </style>
 </head>
@@ -44,7 +45,8 @@
   <label>This is
     <select id="when"><option>the first try</option><option>after reloading the page</option><option>after reconnecting the headphones</option><option>after restarting the phone</option></select>
   </label>
-  <label>Volume of the test sounds <span id="volume-text"></span><input type="range" id="volume" min="0.05" max="0.9" step="0.05" value="0.3"></label>
+  <label>Volume of the test sounds <span id="volume-text"></span><input type="range" id="volume" min="0.05" max="0.9" step="0.05" value="0.5"></label>
+  <p class="note">Also turn the phone's own media volume well up before the delay tests.</p>
 </section>
 
 <section>
@@ -56,6 +58,7 @@
 
 <section>
   <h2>2. Microphones</h2>
+  <p><b>Box test</b> (1–2 min): the delay, also when the earbuds barely hear each other. Put both in a small box; noise and handling are fine.</p>
   <p><b>Full test</b> (2–3 min): which microphone is really used, what it does to the sound, and the delay.</p>
   <p><b>Delay only</b> (50 s): repeat it after reconnecting or reloading.</p>
   <p><b>Stability</b> (3 min): whether the delay moves while you work.</p>
@@ -80,7 +83,7 @@
 
 <p class="note" style="margin-top:20px"><a href="/tests/calibration-test/index.html">Calibration experiments</a></p>
 
-<dialog id="step"><h2 id="step-title"></h2><p id="step-text" aria-live="polite"></p><div id="step-buttons"></div></dialog>
+<dialog id="step"><h2 id="step-title"></h2><p id="step-text" aria-live="polite"></p><div id="meter" hidden><div><i></i></div><p></p></div><div id="step-buttons"></div></dialog>
 <script type="module" src="./main.ts"></script>
 </body>
 </html>

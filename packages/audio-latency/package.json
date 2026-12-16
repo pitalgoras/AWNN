@@ -1,0 +1,8 @@
+{
+    "name": "@awnn/audio-latency",
+    "version": "0.1.0",
+    "private": true,
+    "type": "module",
+    "description": "Measures the real delay from sound output to microphone in the browser",
+    "exports": "./src/index.ts"
+}

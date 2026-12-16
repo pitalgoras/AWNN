@@ -1549,7 +1549,7 @@ microphone. There were no recorded measurements from any phone or Bluetooth devi
 - With echo cancellation and the other processing off, Chromium does not enter call mode and playback stays normal media.
 - So "Speakerphone" with processing off **may** give the phone's microphone and good sound in the earbuds.
 
-### The page (`tests/device-check/`)
+### The page (`tests/device-check/`, since 2026-12-16 `packages/audio-latency/page/`)
 - **Self-check:** the unit checks in `cases.ts` (also run by vitest) plus the audio engine, clock and reported latency.
 - **Full test**, per microphone: how the sound changes when it opens, which microphone really hears taps, the
   delay (two rounds, reopening the microphone between them), and how high the sound reaches.
@@ -1566,3 +1566,23 @@ simulated microphone adding about 20 ms of its own.
 comes before the chirps and before both tunes *(past: 0.8 s, and only before the chirps)*. The app's Visual
 Calibration does not need it: its anchor click is the last one. Open: the first count-in click in the app is
 probably swallowed too.
+
+### First phone: Samsung A14, Bluetooth earbuds, Chrome 158 (2026-12-15)
+Its built-in speaker and microphone are broken, so whatever was heard came from the earbuds.
+- **No reliable delay.** Device Check: chirps not heard (it asked to hold the earbud against the dead microphone).
+  Calibration page: Early beep 491 ms (one run); MLS 326 ms in 1 sweep of 12, from bursts that disagree (295, 327,
+  355 ms); Beep and Beep Freq never matched.
+- The reported output latency was between about 20 and 240 ms. It jumps at start-up and when the device changes.
+- The page now recognises a silent microphone, says so, saves it and goes on to the next one. **Open for the app:**
+  AWNN can record a whole take from a silent microphone without a warning.
+
+## AD. Latency Tests as a Project of Their Own, and the Box Test (2026-12-16)
+- **Split:** `packages/audio-latency/`, inside this repository but importing nothing from AWNN. A second code base would
+  drift apart from the app; one shared copy cannot. The app does not use it yet.
+- **Principle:** browser-reported latency is platform dependent: a starting point when there is nothing else, never part
+  of a measurement.
+- **Box test:** earbuds that barely hear each other, in a box, while somebody handles it. A coded pattern is added up
+  over time instead of looking for loud beeps. In simulation the six chirps fail with the sound 20 dB below the handling
+  noise; the coded pattern is still found at 36 dB below. In Chromium with a simulated microphone at roughly 50 dB
+  below: 300.7 ms twice (280 simulated + about 20 of the simulated microphone), and no number from a deaf microphone.
+- Method, figures and limits: `packages/audio-latency/README.md`. Not tried on real earbuds yet.

@@ -1,9 +1,12 @@
 /**
- * Audio for the device check. Opens everything the way AWNN does: a default
- * AudioContext created before the microphone, and the same microphone constraints as
+ * Sound output and microphone. Opens both the way AWNN does: a default AudioContext
+ * created before the microphone, and the same microphone constraints as its
  * RecordingEngine, so that what is measured here also holds in the app.
  */
-import { buildDelayProbe, buildToneProbe, buildWakeTone, MAX_DELAY_S, measureDelay, tonesHeard, type DelayResult } from './analysis';
+import { buildDelayProbe, buildSteadySound, buildToneProbe, buildWakeTone, MAX_DELAY_S, measureDelay, tonesHeard, type DelayResult } from './analysis';
+import type { SoundSource } from './box-test';
+import { PERIOD } from './coded';
+import { RECORDER_NAME, RECORDER_SOURCE } from './recorder-worklet';
 
 export interface MicChoice {
   /** Undefined: let the browser choose, as AWNN does today. */
@@ -40,7 +43,8 @@ export async function listMics(): Promise<MediaDeviceInfo[]> {
   return all.filter((d) => d.kind === 'audioinput' && d.deviceId && d.deviceId !== 'default' && d.deviceId !== 'communications');
 }
 
-export class Bench {
+export class Bench implements SoundSource {
+  private recordingId = 0;
   private recorder!: AudioWorkletNode;
   private source: MediaStreamAudioSourceNode | null = null;
   private stream: MediaStream | null = null;
@@ -49,9 +53,12 @@ export class Bench {
   /** Call from a tap. */
   static async open(): Promise<Bench> {
     const bench = new Bench(new AudioContext());
-    await within(bench.ctx.resume(), 3000, 'Audio output');
-    await bench.ctx.audioWorklet.addModule('/worklets/calibration-test.worklet.js');
-    bench.recorder = new AudioWorkletNode(bench.ctx, 'test-recorder', { numberOfInputs: 1, numberOfOutputs: 1, channelCount: 1 });
+    try {
+      await within(bench.ctx.resume(), 5000, 'Audio output');
+      const url = URL.createObjectURL(new Blob([RECORDER_SOURCE], { type: 'text/javascript' }));
+      await bench.ctx.audioWorklet.addModule(url).finally(() => URL.revokeObjectURL(url));
+    } catch (e) { await bench.close(); throw e; }
+    bench.recorder = new AudioWorkletNode(bench.ctx, RECORDER_NAME, { numberOfInputs: 1, numberOfOutputs: 1, channelCount: 1 });
     bench.recorder.port.start();
     bench.recorder.connect(bench.ctx.destination); // silent, keeps it running
     return bench;
@@ -90,42 +97,120 @@ export class Bench {
     return { output: Math.round((this.ctx.outputLatency || 0) * 1000), base: Math.round((this.ctx.baseLatency || 0) * 1000) };
   }
 
+  get sampleRate() { return this.ctx.sampleRate; }
+
+  /** Posts the microphone from `startFrame` on, block by block, until the returned function is called. */
+  private listenFrom(startFrame: number, onBlock: (samples: Float32Array) => void): () => void {
+    const id = ++this.recordingId;
+    const { port } = this.recorder;
+    const onMessage = (e: MessageEvent) => { if (e.data.id === id) onBlock(e.data.samples); };
+    port.addEventListener('message', onMessage);
+    port.postMessage({ id, startFrame });
+    return () => {
+      port.removeEventListener('message', onMessage);
+      if (this.recordingId === id) port.postMessage({ id, startFrame: Infinity });
+    };
+  }
+
+  private nextStart() { return Math.ceil(((this.ctx.currentTime + 0.25) * this.sampleRate) / 128) * 128; }
+
+  private player(sound: Float32Array, to: AudioNode, volume = 1) {
+    const buffer = this.ctx.createBuffer(1, sound.length, this.sampleRate);
+    buffer.getChannelData(0).set(sound);
+    const source = this.ctx.createBufferSource();
+    const gain = this.ctx.createGain();
+    gain.gain.value = volume;
+    source.buffer = buffer;
+    source.connect(gain).connect(to);
+    return { source, stop: () => { try { source.stop(); } catch { /* not started */ } gain.disconnect(); } };
+  }
+
   /**
    * Plays `sound` (or nothing) and records from the same frame on. `loop` feeds the
    * sound straight into the recorder instead of the speakers.
    */
   private async record(seconds: number, sound?: Float32Array, loop = false): Promise<Float32Array> {
-    const { ctx, recorder } = this;
-    const sr = ctx.sampleRate;
-    const start = Math.ceil(((ctx.currentTime + 0.25) * sr) / 128) * 128;
-    const duration = Math.round(seconds * sr);
-    const result = new Promise<{ frames: Float32Array; actualStartFrame: number }>((resolve) => {
-      const onMessage = (e: MessageEvent) => {
-        if (e.data.type !== 'RESULT') return;
-        recorder.port.removeEventListener('message', onMessage);
-        resolve(e.data);
-      };
-      recorder.port.addEventListener('message', onMessage);
-    });
-    recorder.port.postMessage({ type: 'RESET' });
-    recorder.port.postMessage({ type: 'START', startFrame: start, duration });
-    let player: AudioBufferSourceNode | null = null;
-    if (sound) {
-      const buffer = ctx.createBuffer(1, sound.length, sr);
-      buffer.getChannelData(0).set(sound);
-      player = ctx.createBufferSource();
-      player.buffer = buffer;
-      player.connect(loop ? recorder : ctx.destination);
-      player.start(start / sr);
-    } else if (loop) throw new Error('nothing to loop');
+    const start = this.nextStart();
+    const out = new Float32Array(Math.round(seconds * this.sampleRate));
+    const player = sound ? this.player(sound, loop ? this.recorder : this.ctx.destination) : null;
+    player?.source.start(start / this.sampleRate);
+    let have = 0, stop = () => {};
     try {
-      const { frames, actualStartFrame } = await within(result, seconds * 1000 + 4000, 'The microphone');
-      if (actualStartFrame !== start) throw new Error(`recording began ${actualStartFrame - start} samples late`);
-      if (!loop && frames.length < duration) throw new Error(`the microphone skipped ${Math.round(((duration - frames.length) / sr) * 1000)} ms`);
-      return frames;
-    } finally {
-      player?.disconnect();
-    }
+      await within(new Promise<void>((resolve) => {
+        stop = this.listenFrom(start, (samples) => {
+          if (have >= out.length) return;
+          out.set(samples.subarray(0, out.length - have), have);
+          have += samples.length;
+          if (have >= out.length) resolve();
+        });
+      }), seconds * 1000 + 4000, 'The recorder');
+      return out;
+    } finally { stop(); player?.stop(); }
+  }
+
+  /** Loops one repetition of a coded sound and hands over the recording, one repetition at a time. */
+  async repeat(code: Float32Array, volume: number, signal: AbortSignal, onPeriod: (period: Float32Array) => Promise<boolean>): Promise<void> {
+    const start = this.nextStart();
+    const player = this.player(code, this.ctx.destination, volume);
+    player.source.loop = true;
+    player.source.start(start / this.sampleRate);
+    const ready: Float32Array[] = [];
+    let filling = new Float32Array(PERIOD), have = 0, last = performance.now();
+    const stop = this.listenFrom(start, (samples) => { // PERIOD is a whole number of blocks
+      filling.set(samples, have);
+      have += samples.length;
+      last = performance.now();
+      if (have === PERIOD) { ready.push(filling); filling = new Float32Array(PERIOD); have = 0; }
+    });
+    try {
+      for (;;) {
+        while (!ready.length) {
+          if (performance.now() - last > 5000) throw new Error('The recorder stopped responding');
+          await sleep(50, signal);
+        }
+        if (await onPeriod(ready.shift()!)) return;
+        await sleep(0, signal);
+      }
+    } finally { stop(); player.stop(); }
+  }
+
+  /**
+   * Plays a steady hiss and reports how far it rises above the quiet in the same band,
+   * in dB, until stopped. Measures the quiet first (about 1 s).
+   */
+  async meter(volume: number, signal: AbortSignal): Promise<{ read(): number; setVolume(v: number): void; stop(): void }> {
+    const { ctx } = this;
+    const analyser = ctx.createAnalyser();
+    analyser.fftSize = 2048;
+    analyser.smoothingTimeConstant = 0.6;
+    this.source?.connect(analyser);
+    const bins = new Float32Array(analyser.frequencyBinCount);
+    const hz = ctx.sampleRate / analyser.fftSize;
+    const band = () => {
+      analyser.getFloatFrequencyData(bins);
+      let sum = 0, n = 0;
+      for (let k = Math.ceil(700 / hz); k * hz < 3300; k++, n++) sum += 10 ** (Math.max(-200, bins[k]) / 10);
+      return 10 * Math.log10(sum / n);
+    };
+    await sleep(500, signal);
+    const quiet: number[] = [];
+    for (let i = 0; i < 8; i++) { await sleep(70, signal); quiet.push(band()); }
+    const floor = quiet.sort((a, b) => a - b)[4];
+    const sound = buildSteadySound(ctx.sampleRate, 1);
+    const buffer = ctx.createBuffer(1, sound.length, ctx.sampleRate);
+    buffer.getChannelData(0).set(sound);
+    const player = ctx.createBufferSource();
+    const gain = ctx.createGain();
+    gain.gain.value = volume;
+    player.buffer = buffer;
+    player.loop = true;
+    player.connect(gain).connect(ctx.destination);
+    player.start();
+    return {
+      read: () => band() - floor,
+      setVolume: (v) => { gain.gain.value = v; },
+      stop: () => { player.stop(); gain.disconnect(); analyser.disconnect(); this.source?.disconnect(analyser); },
+    };
   }
 
   async delay(volume: number, loop = false): Promise<DelayResult & { level: number }> {

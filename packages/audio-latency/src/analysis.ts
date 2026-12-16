@@ -31,6 +31,8 @@ export interface DelayResult {
   spreadMs: number;
   heard: number;
   total: number;
+  /** Typical match of the chirps, 0-1, also when not heard: tells faint from absent. */
+  match: number;
 }
 
 /** A chirp and its 90° partner, so a match does not depend on phase. */
@@ -72,7 +74,7 @@ export function buildDelayProbe(sr: number, amplitude: number): Float32Array {
 }
 
 /** In-place radix-2 FFT. `inverse` does not scale. */
-function fft(re: Float64Array, im: Float64Array, inverse = false) {
+export function fft(re: Float64Array, im: Float64Array, inverse = false) {
   const n = re.length;
   for (let i = 1, j = 0; i < n; i++) {
     let bit = n >> 1;
@@ -105,7 +107,7 @@ function fft(re: Float64Array, im: Float64Array, inverse = false) {
 export function measureDelay(recording: Float32Array, sr: number): DelayResult {
   const offsets = chirpOffsets(sr);
   const total = offsets.length;
-  const none: DelayResult = { ok: false, delayMs: 0, spreadMs: 0, heard: 0, total };
+  const none: DelayResult = { ok: false, delayMs: 0, spreadMs: 0, heard: 0, total, match: 0 };
   const [sin, cos] = chirpPair(sr);
   const len = sin.length;
   const maxLag = Math.round(MAX_DELAY_S * sr);
@@ -146,7 +148,7 @@ export function measureDelay(recording: Float32Array, sr: number): DelayResult {
   const reach = Math.round(0.01 * sr);
   let norm = 0;
   for (let i = 0; i < len; i++) norm += sin[i] * sin[i];
-  const lags: number[] = [];
+  const lags: number[] = [], matches: number[] = [];
   for (const at of offsets) {
     let top = 0, topLag = 0;
     for (let lag = Math.max(0, coarse - reach); lag <= coarse + reach; lag++) {
@@ -158,15 +160,46 @@ export function measureDelay(recording: Float32Array, sr: number): DelayResult {
       const match = e > 1e-12 ? Math.sqrt((s * s + c * c) / (e * norm)) : 0;
       if (match > top) { top = match; topLag = lag; }
     }
+    matches.push(top);
     if (top >= MIN_MATCH) lags.push((topLag / sr) * 1000);
   }
-  if (lags.length === 0) return none;
   const median = (v: number[]) => [...v].sort((a, b) => a - b)[v.length >> 1];
+  none.match = median(matches);
+  if (lags.length === 0) return none;
   const middle = median(lags);
   const agree = lags.filter((l) => Math.abs(l - middle) <= AGREE_MS);
   if (agree.length < MIN_CHIRPS) return { ...none, heard: agree.length };
   const delayMs = median(agree);
-  return { ok: true, delayMs, spreadMs: Math.max(...agree.map((l) => Math.abs(l - delayMs))), heard: agree.length, total };
+  return { ok: true, delayMs, spreadMs: Math.max(...agree.map((l) => Math.abs(l - delayMs))), heard: agree.length, total, match: none.match };
+}
+
+/** Steady hiss in the probe's band that loops without a seam, for finding the right spot. */
+export function buildSteadySound(sr: number, amplitude: number): Float32Array {
+  const out = new Float32Array(sr); // whole Hz in one second: no seam
+  const tones = 40;
+  for (let k = 0; k < tones; k++) {
+    const f = Math.round(CHIRP_FROM_HZ + ((CHIRP_TO_HZ - CHIRP_FROM_HZ) * k) / (tones - 1));
+    const phase = k * k * 2.4; // spreads the peaks
+    for (let i = 0; i < sr; i++) out[i] += Math.sin((2 * Math.PI * f * i) / sr + phase);
+  }
+  const max = out.reduce((m, v) => Math.max(m, Math.abs(v)), 0);
+  return out.map((v) => (v * amplitude) / max);
+}
+
+export interface Taps { quiet: number; phone: number; headphones: number | null }
+
+/**
+ * Which microphone hears the taps. Levels are compared with the quiet before them, not
+ * with a fixed limit: unprocessed phone microphones can be very faint. 'none': it
+ * heard neither, as with a broken or muted microphone.
+ */
+export function micFromTaps({ quiet, phone, headphones }: Taps): 'phone' | 'headphones' | 'unclear' | 'none' {
+  const heard = (v: number) => v > 3 * quiet && v > 1e-4;
+  if (!heard(phone) && !heard(headphones ?? 0)) return 'none';
+  if (headphones === null) return 'phone';
+  if (heard(phone) && phone > 2 * headphones) return 'phone';
+  if (heard(headphones) && headphones > 2 * phone) return 'headphones';
+  return 'unclear';
 }
 
 /* ── How high the sound reaches ──────────────────────── */

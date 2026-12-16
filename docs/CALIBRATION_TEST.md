@@ -1,7 +1,7 @@
 # Calibration Test Page — Architecture & Decisions
 
 > To test a phone or a set of headphones, use the guided **Device Check**
-> (`tests/device-check/`, devhistory §AC). This page is for experimenting with algorithms.
+> (`packages/audio-latency/`, devhistory §AC–AD). This page is for experimenting with algorithms.
 
 ## Purpose
 

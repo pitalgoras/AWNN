@@ -1,14 +1,16 @@
-import { describeReach, type DelayResult } from './analysis';
-import { Bench, listMics, sleep, type MicChoice } from './audio';
-import { CASES } from './cases';
+import { describeReach, micFromTaps, type DelayResult, type Taps } from '../src/analysis';
+import { Bench, listMics, sleep, type MicChoice } from '../src/audio';
+import { boxTest, SURE, type BoxResult } from '../src/box-test';
+import { CASES } from '../src/cases';
+import { ALL_BANDS, BANDS } from '../src/coded';
 
 const $ = <T extends HTMLElement = HTMLElement>(id: string) => document.getElementById(id) as T;
 const STORE = 'awnn-device-check';
 const PER_ROUND = 3;
 
-interface Run { delayMs: number | null; spreadMs: number; heard: number; level: number; claimed: number; atS: number; round: number }
+interface Run { delayMs: number | null; spreadMs: number; heard: number; level: number; match: number; claimed: number; atS: number; round: number }
 interface Result {
-  kind: 'self-check' | 'full' | 'delay' | 'stability';
+  kind: 'self-check' | 'box' | 'full' | 'delay' | 'stability';
   at: string;
   output: string;
   setup: string;
@@ -20,9 +22,20 @@ interface Result {
   claims?: { output: number; base: number };
   claimsWithMic?: { output: number; base: number };
   soundWithMic?: string;
-  taps?: { phone: number; headphones: number | null };
+  /** Everything the browser offered at that moment. */
+  offered?: string[];
+  /** Output latency the browser claims, over time: [seconds since opening the microphone, ms]. */
+  claimTrace?: [number, number][];
+  taps?: Taps;
+  /** Set when the microphone opened but heard nothing. */
+  silent?: boolean;
+  /** Best level found while looking for the right spot, dB above the quiet. */
+  spotDb?: number;
+  /** Attempts in which the chirps were not heard. */
+  misses?: Run[];
   heldAgainst?: string;
   runs?: Run[];
+  box?: BoxResult;
   tones?: number[];
   checks?: { name: string; ok: boolean; detail: string }[];
   stoppedBy?: string;
@@ -66,6 +79,7 @@ function step(title: string, text = '', answers: string[] = []): Promise<string>
       b.onclick = () => resolve(answer);
       box.append(b);
     }
+    $('meter').hidden = true;
     const stop = document.createElement('button');
     stop.className = 'plain';
     stop.textContent = 'Stop';
@@ -91,11 +105,12 @@ async function guided(result: Result, body: (signal: AbortSignal, bench: Bench) 
   } catch (e) {
     result.stoppedBy = e instanceof Error ? `${e.name === 'Error' ? '' : `${e.name}: `}${e.message}` : String(e);
   } finally {
+    if (result.mic) result.offered = await navigator.mediaDevices.enumerateDevices().then((all) => all.filter((d) => d.kind === 'audioinput').map((d) => d.label), () => undefined);
     await bench?.close();
     await lock?.release().catch(() => undefined);
     $<HTMLDialogElement>('step').close();
     busy = false;
-    if (result.stoppedBy !== 'stopped' || result.runs?.length || result.soundWithMic) { saved.results.unshift(result); save(); }
+    if (result.stoppedBy !== 'stopped' || result.box || result.runs?.length || result.misses?.length || result.soundWithMic) { saved.results.unshift(result); save(); }
     showResults();
     if (result.stoppedBy !== 'stopped') $('results').scrollIntoView({ behavior: 'smooth' });
   }
@@ -108,43 +123,80 @@ async function measure(bench: Bench, signal: AbortSignal, runs: Run[], round: nu
   show(title, `${last ? `Last: ${last.delayMs!.toFixed(1)} ms` : 'Keep still and quiet…'}`);
   const r = await Promise.race([bench.delay(volume()), sleep(20000, signal) as Promise<never>]);
   if (signal.aborted) throw new Error('stopped');
-  runs.push({ delayMs: r.ok ? Number(r.delayMs.toFixed(2)) : null, spreadMs: Number(r.spreadMs.toFixed(2)), heard: r.heard, level: Number(r.level.toFixed(4)), claimed: bench.claims().output, atS: Math.round((performance.now() - t0) / 1000), round });
+  runs.push({ delayMs: r.ok ? Number(r.delayMs.toFixed(2)) : null, spreadMs: Number(r.spreadMs.toFixed(2)), heard: r.heard, level: Number(r.level.toFixed(5)), match: Number(r.match.toFixed(2)), claimed: bench.claims().output, atS: Math.round((performance.now() - t0) / 1000), round });
   return r;
 }
 
 const onHead = () => !/speaker/i.test(field('output').value);
 
-async function holdStill(against: string) {
-  await step(
-    onHead() ? `Hold ${/earbud/i.test(field('output').value) ? 'an earbud' : 'one side of the headphones'} against ${against}` : 'Put the device down in a quiet place',
-    `${onHead() ? 'Not in your ear: the sounds can be loud. The side that plays must touch the microphone.\n\n' : ''}You will hear a tone and some chirps, several times.`,
-    ['Ready'],
-  );
+/** Guides the sound to the microphone with a live level, instead of hoping for the best. */
+async function holdStill(against: string, bench: Bench, signal: AbortSignal, result: Result) {
+  const worn = onHead();
+  const title = worn ? `Hold ${/earbud/i.test(field('output').value) ? 'an earbud' : 'one side of the headphones'} against ${against}` : 'Put the device down in a quiet place';
+  await step(title, `${worn ? 'Not in your ear: the sounds can be loud.\n\n' : ''}Next you will hear a steady hiss. Be quiet for the first second, then move slowly until the bar is as long as possible.`, ['Start the hiss']);
+  show('Quiet, please…');
+  const meter = await bench.meter(volume(), signal);
+  let best = -99;
+  const timer = setInterval(() => {
+    const db = Math.max(0, meter.read());
+    best = Math.max(best, db);
+    $('meter').hidden = false;
+    $('meter').className = db >= 12 ? 'good' : '';
+    $('meter').querySelector('i')!.style.width = `${Math.min(100, db * 2.5)}%`;
+    $('meter').querySelector('p')!.textContent = db >= 12 ? 'Good. Stay there.' : db >= 5 ? 'It hears it, but faintly.' : 'It does not hear it yet.';
+  }, 100);
+  try {
+    while ((await step(title, 'Move slowly until the bar is green and as long as possible. Try other spots along the edges too: phones often have several holes.', ['Measure here', 'Louder'])) === 'Louder') {
+      field('volume').value = String(Math.min(0.9, volume() + 0.15));
+      showVolume();
+      meter.setVolume(volume());
+    }
+  } finally {
+    clearInterval(timer);
+    meter.stop();
+    result.spotDb = Math.round(best);
+  }
+  show('Hold it there', 'A tone and some chirps will play, several times.');
+  await sleep(800, signal);
 }
 
-/** First try; if nothing is heard, lets the person fix it instead of recording a failure. */
-async function firstContact(bench: Bench, signal: AbortSignal, t0: number) {
+/** First try; if nothing is heard, goes back to finding the spot. Every miss is kept. */
+async function firstContact(bench: Bench, signal: AbortSignal, t0: number, against: string, result: Result) {
+  result.misses = [];
   for (;;) {
     const tries: Run[] = [];
     const r = await measure(bench, signal, tries, 0, t0, 'Listening…');
     if (r.ok) return true;
-    const loud = tries[0].level > 0.98, quiet = tries[0].level < 0.01;
-    const answer = await step('The microphone did not hear the chirps', loud
-      ? 'It was too loud and distorted. Move a little away, or lower the volume.'
-      : quiet ? 'It was almost silent. Move closer, or raise the volume.' : 'It heard something, but not the chirps. Try another spot, closer to the microphone.', ['Try again', 'Louder, and try again', 'Give up']);
-    if (answer === 'Give up') return false;
-    if (answer.startsWith('Louder')) { field('volume').value = String(Math.min(0.9, volume() + 0.2)); showVolume(); }
+    result.misses.push(...tries);
+    const answer = await step('The microphone did not hear the chirps', tries[0].level > 0.98
+      ? 'It was too loud and distorted. Lower the volume or move away a little.'
+      : 'Let us find a better spot. If the bar never turns green, this microphone may be somewhere else: that is worth knowing too.', ['Find a better spot', 'Skip the delay']);
+    if (answer === 'Skip the delay') return false;
+    await holdStill(against, bench, signal, result);
   }
 }
 
-async function delayRounds(bench: Bench, signal: AbortSignal, choice: MicChoice, result: Result, t0: number) {
+async function delayRounds(bench: Bench, signal: AbortSignal, choice: MicChoice, result: Result, t0: number, against: string) {
   result.runs = [];
-  if (!(await firstContact(bench, signal, t0))) return;
+  if (!(await firstContact(bench, signal, t0, against, result))) return;
   for (let round = 1; round <= 2; round++) {
     // AWNN closes the microphone when idle: does the delay survive that?
     if (round === 2) { show('Reopening the microphone…', 'Keep holding it.'); await bench.openMic(choice); await sleep(1500, signal); }
     for (let i = 1; i <= PER_ROUND; i++) await measure(bench, signal, result.runs, round, t0, `Measuring ${(round - 1) * PER_ROUND + i} of ${2 * PER_ROUND}`);
   }
+}
+
+/** AWNN reads this figure while the microphone is open, so follow what it does. */
+function traceClaims(bench: Bench, signal: AbortSignal, result: Result) {
+  const t0 = performance.now();
+  const trace: [number, number][] = (result.claimTrace = []);
+  const look = () => {
+    if (signal.aborted || bench.ctx.state === 'closed') { clearInterval(timer); return; }
+    const ms = bench.claims().output;
+    if (trace.length < 40 && Math.abs(ms - (trace[trace.length - 1]?.[1] ?? -99)) > 3) trace.push([Math.round((performance.now() - t0) / 100) / 10, ms]);
+  };
+  const timer = setInterval(look, 300);
+  look();
 }
 
 function describeChoice(choice: MicChoice) { return { mic: choice.label, processing: choice.processing }; }
@@ -161,6 +213,7 @@ async function fullTest(choice: MicChoice) {
     result.claims = bench.claims();
     show('Opening the microphone…', 'Allow it if the browser asks.');
     result.settings = await bench.openMic(choice);
+    traceClaims(bench, signal, result);
     await sleep(1500, signal);
     show('Second time', 'The microphone is on.');
     await bench.music(volume(), signal);
@@ -169,20 +222,35 @@ async function fullTest(choice: MicChoice) {
 
     let against = 'the microphone';
     if (onHead()) {
-      await step('Which microphone is on?', 'When you press Start, tap the phone itself with a fingernail, near its bottom edge, for 3 seconds.\n\nKeep the headphones still.', ['Start']);
-      show('Tap the phone now', 'Tap, tap, tap…');
-      const phone = await bench.listen(3.5);
-      const next = await step('Now the headphones', 'When you press Start, tap them with a fingernail, where their microphone is, for 3 seconds.\n\nKeep the phone still.', ['Start', 'They have no microphone']);
-      let headphones: number | null = null;
-      if (next === 'Start') { show('Tap the headphones now', 'Tap, tap, tap…'); headphones = await bench.listen(3.5); }
-      result.taps = { phone: Number(phone.toFixed(4)), headphones: headphones === null ? null : Number(headphones.toFixed(4)) };
+      for (let attempt = 1; ; attempt++) {
+        await step('Which microphone is on?', 'First two seconds of quiet. Then, when the screen says so, tap the phone itself with a fingernail, near its bottom edge.\n\nKeep the headphones still.', ['Start']);
+        show('Quiet, please…');
+        const quiet = await bench.listen(2);
+        show('Tap the phone now', 'Tap, tap, tap…');
+        const phone = await bench.listen(3.5);
+        const next = await step('Now the headphones', 'When you press Start, tap them with a fingernail, where their microphone is, for 3 seconds.\n\nKeep the phone still.', ['Start', 'They have no microphone']);
+        let headphones: number | null = null;
+        if (next === 'Start') { show('Tap the headphones now', 'Tap, tap, tap…'); headphones = await bench.listen(3.5); }
+        result.taps = { quiet: Number(quiet.toFixed(5)), phone: Number(phone.toFixed(5)), headphones: headphones === null ? null : Number(headphones.toFixed(5)) };
+        const heard = micUsed(result);
+        if (heard === 'none') {
+          const answer = await step('This microphone hears nothing', 'It opened, but no tap got through. It may be broken, muted or covered, or it may be a third microphone.', ['Try again', 'It is silent: skip the delay']);
+          if (answer === 'Try again') continue;
+          result.silent = true;
+          return;
+        }
+        if (heard !== 'unclear' || attempt === 3) break;
+        if ((await step('Not clear which one it was', 'The taps were too faint, or sounded alike. Tap harder, and keep the other one further away.', ['Try again', 'Go on anyway'])) === 'Go on anyway') break;
+      }
       const used = micUsed(result);
-      against = used === 'headphones' ? "the headphones' own microphone" : "the phone's microphone";
+      against = used === 'headphones'
+        ? /earbuds/i.test(field('output').value) ? 'the microphone of the other earbud' : "the headphones' own microphone"
+        : "the phone's microphone";
       if (used === 'unclear') against = `${against} (usually at the bottom edge)`;
       result.heldAgainst = against;
     }
-    await holdStill(against);
-    await delayRounds(bench, signal, choice, result, performance.now());
+    await holdStill(against, bench, signal, result);
+    await delayRounds(bench, signal, choice, result, performance.now(), against);
     const good = result.runs?.filter((r) => r.delayMs !== null) ?? [];
     if (good.length) {
       show('Last one', 'Eight tones, low to high. Keep holding it.');
@@ -197,8 +265,10 @@ async function delayOnly(choice: MicChoice) {
     result.contextRate = bench.ctx.sampleRate;
     result.claims = bench.claims();
     result.settings = await bench.openMic(choice);
-    await holdStill('the same microphone as before');
-    await delayRounds(bench, signal, choice, result, performance.now());
+    traceClaims(bench, signal, result);
+    const against = 'the same microphone as before';
+    await holdStill(against, bench, signal, result);
+    await delayRounds(bench, signal, choice, result, performance.now(), against);
     result.claimsWithMic = bench.claims();
   });
 }
@@ -209,15 +279,44 @@ async function stability(choice: MicChoice) {
     result.contextRate = bench.ctx.sampleRate;
     result.claims = bench.claims();
     result.settings = await bench.openMic(choice);
-    await holdStill('the same microphone as before, resting on a table if you can');
+    traceClaims(bench, signal, result);
+    const against = 'the same microphone as before, resting on a table if you can';
+    await holdStill(against, bench, signal, result);
     const t0 = performance.now();
     result.runs = [];
-    if (!(await firstContact(bench, signal, t0))) return;
+    if (!(await firstContact(bench, signal, t0, against, result))) return;
     const TIMES = 12;
     for (let i = 1; i <= TIMES; i++) {
       await measure(bench, signal, result.runs, 1, t0, `Measuring ${i} of ${TIMES}`);
       if (i < TIMES) { show(`${i} of ${TIMES} done`, 'Waiting for the next one. Keep it in place.'); await sleep(10000, signal); }
     }
+    result.claimsWithMic = bench.claims();
+  });
+}
+
+async function box(choice: MicChoice) {
+  const result: Result = { ...begin('box'), ...describeChoice(choice) };
+  await guided(result, async (signal, bench) => {
+    result.contextRate = bench.ctx.sampleRate;
+    result.claims = bench.claims();
+    result.settings = await bench.openMic(choice);
+    traceClaims(bench, signal, result);
+    await step(onHead() ? 'Put them together in a small box' : 'Put the device where it can hear its sound', `${onHead() ? 'Both earbuds, touching, in any small box or cup with something soft around it. Not in their charging case: that turns them off.\n\n' : ''}Turn the media volume up. You can press Start first and close the box afterwards: moving things is fine, it listens for a pattern, not for loudness.\n\nIt takes 1 to 2 minutes.`, ['Start']);
+    $('meter').className = '';
+    const r = await Promise.race([
+      boxTest(bench, volume(), signal, (p) => {
+        const title = p.stage === 'explore' ? `Trying ${p.kind}` : p.stage === 'measure' ? 'Measuring' : 'Checking the result';
+        show(title, p.stage === 'explore' ? 'Finding out which sounds get through.' : `With ${p.kind}. It goes on until it is sure, up to 40 seconds.`);
+        // Noise alone gives about 1, so the bar starts there.
+        const part = Math.max(0, Math.min(1, (p.confidence - 1) / (p.needed - 1)));
+        $('meter').hidden = false;
+        $('meter').className = part >= 1 ? 'good' : '';
+        $('meter').querySelector('i')!.style.width = `${part * 100}%`;
+        $('meter').querySelector('p')!.textContent = part >= 1 ? 'It hears the pattern.' : p.repetition ? 'Not sure yet…' : 'Starting…';
+      }),
+      new Promise<never>((_, reject) => signal.addEventListener('abort', () => reject(new Error('stopped')), { once: true })),
+    ]);
+    result.box = r;
     result.claimsWithMic = bench.claims();
   });
 }
@@ -280,17 +379,13 @@ async function selfCheck() {
 
 /* ── Results ─────────────────────────────────────────── */
 
-function micUsed(r: Result): 'phone' | 'headphones' | 'unclear' {
-  if (!r.taps) return 'unclear';
-  const { phone, headphones } = r.taps;
-  if (headphones === null) return phone > 0.02 ? 'phone' : 'unclear';
-  if (Math.max(phone, headphones) < 0.02) return 'unclear';
-  return phone > 2 * headphones ? 'phone' : headphones > 2 * phone ? 'headphones' : 'unclear';
+function micUsed(r: Result): ReturnType<typeof micFromTaps> {
+  return r.taps ? micFromTaps(r.taps) : 'unclear';
 }
 
 function summary(r: Result): string {
   const lines: string[] = [];
-  const names = { 'self-check': 'Self-check', full: 'Full test', delay: 'Delay only', stability: 'Stability' };
+  const names = { 'self-check': 'Self-check', box: 'Box test', full: 'Full test', delay: 'Delay only', stability: 'Stability' };
   lines.push(`${names[r.kind]} · ${new Date(r.at).toLocaleString()} · ${r.when}`);
   lines.push([r.output, r.setup].filter(Boolean).join(', '));
   if (r.checks) {
@@ -299,12 +394,14 @@ function summary(r: Result): string {
     for (const c of bad) lines.push(`✗ ${c.name}: ${c.detail}`);
   }
   if (r.mic) lines.push(`Asked for: ${r.mic}, echo cancellation ${r.processing ? 'on' : 'off'}`);
+  if (r.offered) lines.push(`Browser offers: ${r.offered.join(', ')}`);
   if (r.settings) lines.push(`Got: ${r.settings.label || 'no name'}, ${r.settings.sampleRate ?? '?'} Hz, echo cancellation ${r.settings.echoCancellation === undefined ? 'unknown' : r.settings.echoCancellation ? 'on' : 'off'}`);
-  if (r.taps) lines.push(`Microphone really used: ${micUsed(r)} (phone ${r.taps.phone}, headphones ${r.taps.headphones ?? 'none'})`);
+  if (r.taps) lines.push(`Microphone really used: ${micUsed(r)} (quiet ${r.taps.quiet ?? '?'}, phone ${r.taps.phone}, headphones ${r.taps.headphones ?? 'none'})`);
+  if (r.silent) lines.push('This microphone is silent: broken, muted or covered');
   if (r.soundWithMic) lines.push(`Sound with the microphone on: ${r.soundWithMic.toLowerCase()}`);
-  if (r.runs) {
+  if (r.runs && !r.silent) {
     const good = r.runs.filter((x) => x.delayMs !== null);
-    if (!good.length) lines.push('Delay: could not be measured');
+    if (!good.length) lines.push(`Delay: could not be measured${r.misses?.length ? ` (${r.misses.length} tries, best match ${Math.max(...r.misses.map((m) => m.match))}, level ${Math.max(...r.misses.map((m) => m.level))})` : ''}`);
     else {
       const values = good.map((x) => x.delayMs!).sort((a, b) => a - b);
       lines.push(`Delay: ${values[values.length >> 1].toFixed(1)} ms, from ${values[0].toFixed(1)} to ${values[values.length - 1].toFixed(1)} (${good.length} of ${r.runs.length} measured)`);
@@ -313,8 +410,18 @@ function summary(r: Result): string {
       }
     }
   }
-  const claim = r.claimsWithMic ?? r.claims;
-  if (claim && r.mic) lines.push(`Browser says: output ${claim.output} ms, base ${claim.base} ms`);
+  if (r.box) {
+    const bands = (b: number[]) => (b.length === ALL_BANDS.length ? 'all frequencies' : b.map((i) => BANDS[i].join('–')).join(', ') + ' Hz');
+    lines.push(r.box.ok ? `Delay: ${r.box.delayMs!.toFixed(1)} ms, confirmed within ${r.box.differenceMs!.toFixed(2)} ms` : 'Delay: could not be measured');
+    for (const x of r.box.explored) lines.push(`  ${x.kind}: ${x.confidence >= SURE ? `heard, ${x.delayMs.toFixed(1)} ms` : 'not heard yet'} (${x.confidence.toFixed(2)}, ${bands(x.bands)})`);
+    lines.push(`  Used ${r.box.kind}, ${bands(r.box.bands)}`);
+    for (const [name, x] of [['Measured', r.box.measured], ['Confirmed', r.box.confirmed]] as const) if (x) lines.push(`  ${name}: ${x.delayMs.toFixed(1)} ms after ${x.seconds} s (${x.confidence.toFixed(2)}; needs ${SURE})`);
+  }
+  if (r.spotDb !== undefined) lines.push(`Best spot: ${r.spotDb} dB above the quiet`);
+  if (r.claims && r.mic) {
+    const trace = r.claimTrace?.length ? r.claimTrace.map(([t, ms]) => `${ms} at ${t} s`).join(', ') : r.claimsWithMic ? `${r.claimsWithMic.output}` : '?';
+    lines.push(`Browser says: output ${r.claims.output} ms before the microphone opened, then ${trace}; base ${r.claims.base} ms`);
+  }
   if (r.tones) lines.push(`Tones: ${describeReach(r.tones)}`);
   if (r.stoppedBy) lines.push(`Ended early: ${r.stoppedBy}`);
   return lines.join('\n');
@@ -331,7 +438,7 @@ function showResults() {
   $('send-box').hidden = saved.results.length === 0;
 }
 
-const report = () => ({ page: 'device-check', version: 1, sentAt: new Date().toISOString(), userAgent: navigator.userAgent, note: field('note').value, results: saved.results });
+const report = () => ({ page: 'device-check', version: 3, sentAt: new Date().toISOString(), userAgent: navigator.userAgent, note: field('note').value, results: saved.results });
 
 $('copy').onclick = async () => {
   const text = `${saved.results.map(summary).join('\n\n')}\n\n${field('note').value}\n${JSON.stringify(report())}`;
@@ -363,15 +470,39 @@ $('clear').onclick = () => {
 
 let mics: MediaDeviceInfo[] | null = null;
 
+function micChoices(): MicChoice[] {
+  const modes = field('processed').checked ? [false, true] : [false];
+  return modes.flatMap((processing): MicChoice[] => [
+    { label: 'Chosen by the browser (AWNN today)', processing },
+    ...(mics ?? []).map((m, i) => ({ deviceId: m.deviceId, label: m.label || `Microphone ${i + 1}`, processing })),
+  ]);
+}
+
+const tested = new Set<string>();
+const key = (c: MicChoice) => `${c.deviceId}|${c.processing}`;
+
+/** One test leads to the next, whatever happened in the last one. */
+async function testInTurn(first: MicChoice) {
+  for (let choice: MicChoice | undefined = first; choice;) {
+    tested.add(key(choice));
+    await fullTest(choice);
+    if (stopper.signal.aborted) return;
+    const left: MicChoice[] = micChoices().filter((c) => !tested.has(key(c)));
+    if (!left.length) return;
+    const name = (c: MicChoice) => `Test: ${c.label}${c.processing ? ', echo cancellation on' : ''}`;
+    const last = saved.results[0];
+    const title = last?.silent ? 'Noted: that microphone is silent' : last?.stoppedBy ? 'That test ended early' : 'Done';
+    const text = `${last?.stoppedBy ? `${last.stoppedBy}.\n\n` : ''}The result is saved. Go on with another microphone?`;
+    const answer = await step(title, text, [...left.map(name), 'Finish']).catch(() => 'Finish');
+    $<HTMLDialogElement>('step').close();
+    choice = left.find((c) => name(c) === answer);
+  }
+}
+
 function showMics() {
   if (!mics) return;
   $('processed-row').hidden = false;
-  const modes = field('processed').checked ? [false, true] : [false];
-  const choices = modes.flatMap((processing): MicChoice[] => [
-    { label: 'Chosen by the browser (AWNN today)', processing },
-    ...mics!.map((m, i) => ({ deviceId: m.deviceId, label: m.label || `Microphone ${i + 1}`, processing })),
-  ]);
-  $('mics').replaceChildren(...choices.map((choice) => {
+  $('mics').replaceChildren(...micChoices().map((choice) => {
     const div = document.createElement('div');
     div.className = 'mic';
     const name = document.createElement('b');
@@ -387,7 +518,8 @@ function showMics() {
       b.onclick = () => void run(choice);
       row.append(b);
     };
-    add('Full test', fullTest, false);
+    add('Box test', box, false);
+    add('Full test', testInTurn, true);
     add('Delay only', delayOnly, true);
     add('Stability', stability, true);
     div.append(name, mode, row);
