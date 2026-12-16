@@ -8,6 +8,8 @@ import { currentSetup, describeMic, realDefault } from '../src/setup';
 
 const $ = <T extends HTMLElement = HTMLElement>(id: string) => document.getElementById(id) as T;
 const STORE = 'awnn-device-check';
+/** Goes into every report, and is shown on the page. Raise it when a test changes. */
+const VERSION = 9;
 const PER_ROUND = 3;
 /** What was done before each round of delays. */
 const ROUNDS = ['Microphone opened', 'Connection rebuilt, microphone left open', 'Microphone reopened'];
@@ -529,7 +531,7 @@ function keepNote() {
   field('note').value = '';
 }
 
-const report = () => ({ page: 'device-check', version: 8, sentAt: new Date().toISOString(), userAgent: navigator.userAgent, results: saved.results });
+const report = () => ({ page: 'device-check', version: VERSION, sentAt: new Date().toISOString(), userAgent: navigator.userAgent, results: saved.results });
 
 $('copy').onclick = async () => {
   keepNote();
@@ -652,5 +654,19 @@ navigator.mediaDevices?.addEventListener?.('devicechange', async () => {
   showMics();
 });
 $('self').onclick = () => void selfCheck();
+
+/* ── Outdated page ───────────────────────────────────── */
+
+$('version').textContent = `Version ${VERSION}`;
+/** A tab can stay open for days. The script's name changes with every build, so compare that. */
+async function lookForUpdate() {
+  const mine = document.querySelector<HTMLScriptElement>('script[type=module][src]')?.getAttribute('src');
+  const html = await fetch(location.pathname, { cache: 'no-store' }).then((r) => (r.ok ? r.text() : ''), () => '');
+  if (mine && html.includes('<script') && !html.includes(mine)) $('update').hidden = false;
+}
+$('reload').onclick = () => location.reload();
+document.addEventListener('visibilitychange', () => { if (document.visibilityState === 'visible') void lookForUpdate(); });
+setInterval(() => { if (!busy) void lookForUpdate(); }, 60000);
+void lookForUpdate();
 $('identify').onclick = () => { if (!busy) void identify(); };
 showResults();

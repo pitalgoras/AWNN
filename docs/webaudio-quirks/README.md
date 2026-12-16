@@ -16,10 +16,11 @@ We wanted to measure it once per set of headphones and store it. Then one phone 
 | Earbuds' microphone, test 1 | 611 ms | 486 ms | 125 ms |
 | Earbuds' microphone, test 2 | 567 ms | 489 ms | 78 ms |
 | Earbuds' microphone, test 3 | 524 ms | 490 ms | 34 ms |
+| Phone's microphone ("Speakerphone"), test 3 | 672 ms | 508 ms | 164 ms |
 
 Each figure is the middle one of three, which mostly agreed within half a millisecond and always within 2.5. So the delay is
 steady while the microphone stays open. Two things stand out. The first opening is always the slow one, by a different amount
-each time. And **after reopening, the delay is nearly the same every time**: within 5 ms per microphone, over several tests
+each time. And **after reopening, the delay is nearly the same every time**: within 7 ms per microphone, over several tests
 and after putting the earbuds back in their case.
 
 ## The short version
@@ -86,8 +87,9 @@ in a block it starts. Making several and keeping the fastest helps: with 40 ms b
 
 **Very likely, with one number missing.** For it:
 
-- In all five tests the route changed in the first second after opening the microphone: the reported output latency went, for
-  example, 21 → 5 → 274 ms with the phone's microphone and 80 → 11 → 21 ms with the earbuds'.
+- The route changed before every one of the slow measurements. In five of six tests it was in the first second after opening the
+  microphone: the reported output latency went, for example, 21 → 5 → 274 ms with the phone's microphone and 80 → 11 → 21 ms with
+  the earbuds'. In the sixth it was later, somewhere in the first minute: from about 237 to 11 ms.
 - A stall adds its own length, and stalls vary. The first opening was 34 to 179 ms slower. What is left after reopening does not vary.
 - It was shorter after reopening, never longer, and barely moved in between.
 

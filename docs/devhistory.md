@@ -1695,4 +1695,7 @@ the earbuds had been in their case. The extra of the first opening (34 to 179 ms
 the first second in every one of them.
 So one calibration per setup looks possible again, **if AWNN gets rid of that first extra**. Reopening does it here; whether
 rebuilding only the connection is enough is not measured yet. The box test gave 465 and 441 ms, below the reopened figures; partly open.
+A sixth full test (phone's microphone as "Speakerphone"): 672 → 508 ms. There the route did not change in the first second but
+later, so waiting once after opening is not enough: AWNN has to notice route changes for as long as the microphone is open.
+
 The Full test and Delay only now have a round after rebuilding the connection, and record the microphone's block.
