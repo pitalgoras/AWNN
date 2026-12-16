@@ -1659,11 +1659,40 @@ behind "by a different amount after every join" (wattroom PR 4466), and AirPods 
 20 to 30 minutes on iOS (Apple forum 679274), which no restart would cure.
 
 On the A14 this fits: in the first second after the first opening the output route changed (reported latency 21 → 5 → 274 ms,
-and 80 → 11 → 21), which stalls the engine while the microphone goes on. **Not proven.** Open question: whether the queue can
-hold 130–180 ms there.
+and 80 → 11 → 21), which stalls the engine while the microphone goes on. **Not proven for
+this phone**; the mechanism itself is, see below.
 
 **Can reported figures replace measuring again?** Not the output latency: with the phone's microphone it stayed at 269–286 ms
 while the delay fell by 178 ms. `MediaStreamTrack.stats` (Chrome) gives an input latency, but it is taken before that queue.
 Nothing found reports the queue itself. Better, if the suspect is right: rebuild only the connection
 (`createMediaStreamSource` again, microphone left open) once the route has settled, so the queue always starts empty.
 The Restart test now includes that step and records the figures next to each delay.
+
+### Confirmed from the source and in a running Chromium (2026-12-16)
+The full story, with programs to repeat it: [`docs/webaudio-quirks/`](webaudio-quirks/README.md).
+
+1. When the output route changes, `OutputController::ProcessDeviceChange()` closes the output and opens it again. Until then
+   nothing is rendered, so `currentTime` stands still.
+2. The microphone goes on filling the queue of `WebAudioMediaStreamAudioSink`. Room: 6 × the microphone's block (when the
+   output's batch is not longer than that). Nothing ever clears it; only a new connection or another format makes a new one.
+3. So the stall's length stays as extra delay. Chromium 131 on Linux, engine suspended while its input went on, old
+   connection against a fresh one: 49 ms stopped → 51 ms behind, 28 → 31, 100 and more → 72 (full).
+
+- **How much:** at most about 5 blocks. For the A14's 130–180 ms the block must be at least about 36 ms. Android asks for
+  `AudioRecord.getMinBufferSize()`, which depends on the phone. The Restart test shows it as "input buffer".
+- **Predicting it without measuring:** not from reported latency, but the stall shows as `currentTime` falling behind
+  `performance.now()`, up to the size of the queue.
+- **A rebuilt connection** is not exactly repeatable either: it varies by up to one block (simulated: 43–82 ms with 40 ms blocks).
+- **Firefox:** the first microphone opened shares the output's callback and, without processing, goes straight through. The drift correction
+  (50 ms or more, doubled after running dry, later reduced in small steps) applies to further microphones, and to streams crossing to another
+  engine. There the delay can also move *while* recording.
+- Safari was only read, not run.
+
+### Five full tests on the A14 (2026-12-16)
+Middle of three delays, first opening → after reopening: phone's microphone 688 → 510 and 642 → 515 ms; earbuds' microphone
+611 → 486, 567 → 489 and 524 → 490 ms. **After reopening, each microphone gives the same delay within 5 ms**, also after
+the earbuds had been in their case. The extra of the first opening (34 to 179 ms) varies, as a stall would. The route changed in
+the first second in every one of them.
+So one calibration per setup looks possible again, **if AWNN gets rid of that first extra**. Reopening does it here; whether
+rebuilding only the connection is enough is not measured yet. The box test gave 465 and 441 ms, below the reopened figures; partly open.
+The Full test and Delay only now have a round after rebuilding the connection, and record the microphone's block.

@@ -3,12 +3,14 @@ import { Bench, listMics, sleep, type MicChoice } from '../src/audio';
 import { boxTest, SURE, type BoxResult } from '../src/box-test';
 import { CASES } from '../src/cases';
 import { ALL_BANDS, BANDS } from '../src/coded';
-import { afterConnection, largestChange, RESTART_STEPS, restartTest, type RestartReading, type RestartSource } from '../src/restart-test';
+import { afterConnection, largestChange, RESTART_STEPS, type Hints, restartTest, type RestartReading, type RestartSource } from '../src/restart-test';
 import { currentSetup, describeMic, realDefault } from '../src/setup';
 
 const $ = <T extends HTMLElement = HTMLElement>(id: string) => document.getElementById(id) as T;
 const STORE = 'awnn-device-check';
 const PER_ROUND = 3;
+/** What was done before each round of delays. */
+const ROUNDS = ['Microphone opened', 'Connection rebuilt, microphone left open', 'Microphone reopened'];
 
 interface Run { delayMs: number | null; spreadMs: number; heard: number; level: number; match: number; claimed: number; atS: number; round: number }
 interface Result {
@@ -41,6 +43,8 @@ interface Result {
   misses?: Run[];
   heldAgainst?: string;
   runs?: Run[];
+  /** Set since the connection step was added; before, round 2 was "reopened". */
+  rounds?: { name: string; hints: Hints }[];
   box?: BoxResult;
   restarts?: RestartReading[];
   tones?: number[];
@@ -188,10 +192,15 @@ async function firstContact(bench: Bench, signal: AbortSignal, t0: number, again
 async function delayRounds(bench: Bench, signal: AbortSignal, choice: MicChoice, result: Result, t0: number, against: string) {
   result.runs = [];
   if (!(await firstContact(bench, signal, t0, against, result))) return;
-  for (let round = 1; round <= 2; round++) {
-    // AWNN closes the microphone when idle: does the delay survive that?
-    if (round === 2) { show('Reopening the microphone…', 'Keep holding it.'); await bench.openMic(choice); await sleep(1500, signal); }
-    for (let i = 1; i <= PER_ROUND; i++) await measure(bench, signal, result.runs, round, t0, `Measuring ${(round - 1) * PER_ROUND + i} of ${2 * PER_ROUND}`);
+  result.rounds = [];
+  for (const [index, name] of ROUNDS.entries()) {
+    if (index > 0) {
+      show(`${name}…`, 'Keep holding it.');
+      if (index === 1) bench.reconnect(); else await bench.openMic(choice);
+      await sleep(1500, signal);
+    }
+    for (let i = 1; i <= PER_ROUND; i++) await measure(bench, signal, result.runs, index + 1, t0, `Measuring ${index * PER_ROUND + i} of ${ROUNDS.length * PER_ROUND}`);
+    result.rounds.push({ name, hints: bench.hints() });
   }
 }
 
@@ -474,10 +483,12 @@ function summary(r: Result): string {
       const values = good.map((x) => x.delayMs!).sort((a, b) => a - b);
       lines.push(`Delay: ${values[values.length >> 1].toFixed(1)} ms, from ${values[0].toFixed(1)} to ${values[values.length - 1].toFixed(1)} (${good.length} of ${r.runs.length} measured)`);
       for (const round of [...new Set(r.runs.map((x) => x.round))]) {
-        lines.push(`  ${r.kind === 'stability' ? 'In order' : round === 1 ? 'Microphone opened' : 'Opened again'}: ${r.runs.filter((x) => x.round === round).map((x) => x.delayMs?.toFixed(1) ?? '–').join(', ')}`);
+        lines.push(`  ${r.kind === 'stability' ? 'In order' : r.rounds?.[round - 1]?.name ?? (round === 1 ? ROUNDS[0] : round === 2 && !r.rounds ? ROUNDS[2] : 'Unfinished')}: ${r.runs.filter((x) => x.round === round).map((x) => x.delayMs?.toFixed(1) ?? '–').join(', ')}`);
       }
     }
   }
+  const block = r.rounds?.[0]?.hints.inputBuffer;
+  if (block !== undefined) lines.push(`Microphone's block: ${block} ms (a stalled queue can add up to about ${Math.round(block * 5)} ms)`);
   if (r.box) {
     const bands = (b: number[]) => (b.length === ALL_BANDS.length ? 'all frequencies' : b.map((i) => BANDS[i].join('–')).join(', ') + ' Hz');
     lines.push(r.box.ok ? `Delay: ${r.box.delayMs!.toFixed(1)} ms, confirmed within ${r.box.differenceMs!.toFixed(2)} ms` : 'Delay: could not be measured');
@@ -518,7 +529,7 @@ function keepNote() {
   field('note').value = '';
 }
 
-const report = () => ({ page: 'device-check', version: 7, sentAt: new Date().toISOString(), userAgent: navigator.userAgent, results: saved.results });
+const report = () => ({ page: 'device-check', version: 8, sentAt: new Date().toISOString(), userAgent: navigator.userAgent, results: saved.results });
 
 $('copy').onclick = async () => {
   keepNote();
