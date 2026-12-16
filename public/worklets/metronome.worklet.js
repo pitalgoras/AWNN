@@ -92,7 +92,8 @@ class MetronomeWorklet extends AudioWorkletProcessor {
 
     while (written < channel.length) {
       const remaining = channel.length - written;
-      const samplesUntilBeat = this.nextBeatFrame - currentFrame;
+      // Counted from here, not from the start of the block, or clicks come up to 2.7 ms late.
+      const samplesUntilBeat = this.nextBeatFrame - (currentFrame + written);
 
       if (samplesUntilBeat <= 0) {
         const isDownbeat = this.beatIndex % this.beatsPerBar === 0;

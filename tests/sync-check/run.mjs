@@ -3,9 +3,10 @@
  * clicks and recorded clips disagree. `npm run test:sync` (needs Chromium or Chrome;
  * set CHROME_PATH if it is not found).
  *
- * The page's own output is fed back as the microphone, so the metronome is recorded
- * and its clicks can be found in the clips. That digital loop has a small delay of its
- * own, which must be the same however the recording was started.
+ * The metronome is connected straight to the recorder in place of the microphone, so its
+ * clicks must be found exactly on the beat. Only the metronome: earlier clips play along
+ * and contain clicks of their own. (Past: all output, through a MediaStream, which added
+ * those echoes and a delay of its own.)
  */
 import { spawn, spawnSync } from 'node:child_process';
 import fs from 'node:fs';
@@ -16,8 +17,7 @@ import path from 'node:path';
 const DIST = path.resolve(process.argv[2] ?? 'dist');
 const BAR = 2; // default song: 120 bpm, 4/4
 const MAX_SCHEDULE_MS = 1;
-const MAX_LOOP_MS = 120;
-const MAX_SPREAD_MS = 12;
+const MAX_CLICK_MS = 0.5;
 const sleep = (ms) => new Promise((r) => setTimeout(r, ms));
 
 const chrome = [process.env.CHROME_PATH, 'chromium', 'chromium-browser', 'google-chrome', 'google-chrome-stable']
@@ -39,16 +39,23 @@ await new Promise((r) => server.listen(0, '127.0.0.1', r));
 function hook() {
     const events = (window.__sync = []);
     const taps = new WeakMap();
+    const connect = AudioNode.prototype.connect;
     const tap = (ctx) => {
-        if (!taps.has(ctx)) taps.set(ctx, ctx.createMediaStreamDestination());
+        if (!taps.has(ctx)) taps.set(ctx, ctx.createGain());
         return taps.get(ctx);
     };
-    const connect = AudioNode.prototype.connect;
     AudioNode.prototype.connect = function (target, ...rest) {
-        if (target instanceof AudioDestinationNode && this.context instanceof AudioContext) connect.call(this, tap(this.context));
+        if (target instanceof AudioDestinationNode && this instanceof AudioWorkletNode) connect.call(this, tap(this.context));
         return connect.call(this, target, ...rest);
     };
-    navigator.mediaDevices.getUserMedia = async () => tap(window.__audioContext).stream.clone();
+    const silence = () => window.__audioContext.createMediaStreamDestination().stream;
+    navigator.mediaDevices.getUserMedia = async () => silence();
+    // A fresh node each time, as with a real microphone, so that disconnecting it is safe.
+    AudioContext.prototype.createMediaStreamSource = function () {
+        const mic = this.createGain();
+        connect.call(tap(this), mic);
+        return mic;
+    };
     const start = AudioBufferSourceNode.prototype.start;
     AudioBufferSourceNode.prototype.start = function (when, ...rest) {
         events.push({ type: 'SOURCE', when, now: this.context.currentTime });
@@ -140,7 +147,6 @@ try {
     const REC = record(4);
 
     const beatError = (clickFrame, sr, startedAt) => { const t = clickFrame / sr - startedAt; return (t - Math.round(t / 0.5) * 0.5) * 1000; };
-    const offsets = [];
     const checkClip = async (name, list, startedAt) => {
         const clip = list.find((e) => e.type === 'CLIP');
         const rec = list.find((e) => e.type === 'START_RECORDING');
@@ -150,9 +156,7 @@ try {
         check(Math.abs(placed - real) * 1000 < MAX_SCHEDULE_MS, `${name}: clip is ${((placed - real) * 1000).toFixed(2)} ms from where it was recorded`);
         const onsets = await run(`(${clickOnsets})()`);
         const errors = onsets.map((o) => { const t = clip.startPos + clip.latencyCompMs / 1000 + o; return (t - Math.round(t / 0.5) * 0.5) * 1000; }).sort((a, b) => a - b);
-        const median = errors[errors.length >> 1];
-        check(errors.length >= 3 && median >= -1 && median < MAX_LOOP_MS, `${name}: ${errors.length} recorded clicks, ${median?.toFixed(1)} ms after the beat (delay of the test loop)`);
-        if (errors.length) offsets.push(median);
+        check(errors.length >= 3 && errors.every((e) => Math.abs(e) < MAX_CLICK_MS), `${name}: ${errors.length} recorded clicks, ${errors[0]?.toFixed(2)} to ${errors.at(-1)?.toFixed(2)} ms from the beat`);
     };
 
     await events();
@@ -189,9 +193,6 @@ try {
         await checkClip('record during the count-in of playback', await events(), startedAt);
         await rewind();
     }
-    const spread = Math.max(...offsets) - Math.min(...offsets);
-    check(spread < MAX_SPREAD_MS, `all ${offsets.length} clips line up with each other within ${spread.toFixed(1)} ms`);
-
     for (const [name, wait] of [['early', 900], ['just before the punch-in', 1900]]) {
         await press(REC); await sleep(wait); await press(REC); await sleep(700);
         const clip = (await events()).some((e) => e.type === 'CLIP');

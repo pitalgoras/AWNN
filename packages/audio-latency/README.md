@@ -31,6 +31,23 @@ It needs 2 to be sure. First real earbuds (Samsung A14): all three sounds agreed
 **Not known yet:** what other earbuds do to each kind of sound. They may remove their own sound or
 treat steady hiss as noise; that is what "explore" finds out.
 
+## Recognising the setup (`src/setup.ts`)
+Same setup, same delay. A setup is the microphone's ID, the output's ID, and whether the browser processes the sound.
+AWNN opens its microphone through this too.
+
+How unique the IDs are, from Chromium's source (2026-12). Firefox and Safari have not been checked:
+| | ID made from | Unique |
+|---|---|---|
+| Linux, Windows, Mac | the system's own ID of the device | one per device |
+| Android phones | a fixed number per type; names are "Bluetooth headset", "Speakerphone", … | **one per type** |
+
+- IDs last until the site's data is cleared. Group IDs change with every page load.
+- "default" is not an ID, so the device behind it is worked out: same group, name in the label, or Chromium's fixed order
+  on Android. If the browser does not tell (Linux with several devices), any change in the list counts as another setup,
+  and switching the system's default between devices that stay connected goes unnoticed.
+- **Open:** telling two Bluetooth headsets apart on Android. "Identify this setup" on the page collects the latency the
+  browser reports with the microphone closed, to see whether it can serve as a fingerprint (never as the delay).
+
 ## Other tests (`src/analysis.ts`)
 Six chirps for a quick delay, which microphone hears taps, and how high the sound reaches.
 

@@ -3,6 +3,7 @@ import { Bench, listMics, sleep, type MicChoice } from '../src/audio';
 import { boxTest, SURE, type BoxResult } from '../src/box-test';
 import { CASES } from '../src/cases';
 import { ALL_BANDS, BANDS } from '../src/coded';
+import { currentSetup } from '../src/setup';
 
 const $ = <T extends HTMLElement = HTMLElement>(id: string) => document.getElementById(id) as T;
 const STORE = 'awnn-device-check';
@@ -10,11 +11,15 @@ const PER_ROUND = 3;
 
 interface Run { delayMs: number | null; spreadMs: number; heard: number; level: number; match: number; claimed: number; atS: number; round: number }
 interface Result {
-  kind: 'self-check' | 'box' | 'full' | 'delay' | 'stability';
+  kind: 'self-check' | 'identify' | 'box' | 'full' | 'delay' | 'stability';
   at: string;
   output: string;
   setup: string;
   when: string;
+  /** What AWNN would file a calibration under. `id` is a short form of the key, to compare results. */
+  identity?: { id: string; name: string; typeOnly: boolean };
+  /** Reported output latency with the microphone closed, once settled: middle, lowest, highest. */
+  figure?: { middle: number; low: number; high: number; all: number[] };
   mic?: string;
   processing?: boolean;
   settings?: Awaited<ReturnType<Bench['openMic']>>;
@@ -112,7 +117,7 @@ async function guided(result: Result, body: (signal: AbortSignal, bench: Bench) 
     await lock?.release().catch(() => undefined);
     $<HTMLDialogElement>('step').close();
     busy = false;
-    if (result.stoppedBy !== 'stopped' || result.box || result.runs?.length || result.misses?.length || result.soundWithMic) { saved.results.unshift(result); save(); }
+    if (result.stoppedBy !== 'stopped' || result.box || result.figure || result.runs?.length || result.misses?.length || result.soundWithMic) { saved.results.unshift(result); save(); }
     showResults();
     if (result.stoppedBy !== 'stopped') $('results').scrollIntoView({ behavior: 'smooth' });
   }
@@ -296,6 +301,36 @@ async function stability(choice: MicChoice) {
   });
 }
 
+/** Short and not reversible: enough to see whether two results share an ID. */
+function shorten(key: string): string {
+  let h = 5381;
+  for (let i = 0; i < key.length; i++) h = (h * 33 + key.charCodeAt(i)) >>> 0;
+  return h.toString(36).padStart(7, '0').slice(-7);
+}
+async function identity(processing: boolean, openedId?: string | null): Promise<Result['identity']> {
+  const setup = await currentSetup(processing, openedId ?? undefined);
+  return setup ? { id: shorten(setup.key), name: setup.name, typeOnly: setup.typeOnly } : undefined;
+}
+
+async function identify() {
+  const result: Result = begin('identify');
+  if (!(await currentSetup(false).catch(() => null))) {
+    try { await listMics(); } catch (e) { $('identify-note').textContent = `The browser only tells device names once the microphone is allowed (${e instanceof Error ? e.message : e}).`; return; }
+  }
+  $('identify-note').textContent = '';
+  await guided(result, async (signal, bench) => {
+    show('Identifying this setup', 'Silent, about 12 seconds. The microphone stays closed.');
+    result.contextRate = bench.ctx.sampleRate;
+    const all: number[] = [];
+    await bench.idle(12, signal, () => all.push(bench.claims().output));
+    const settled = all.slice(-24).sort((a, b) => a - b);
+    result.figure = { middle: settled[settled.length >> 1], low: settled[0], high: settled[settled.length - 1], all };
+    result.claims = bench.claims();
+    result.identity = await identity(false);
+    result.offered = (await navigator.mediaDevices.enumerateDevices()).filter((d) => d.kind !== 'videoinput').map((d) => `${d.kind === 'audioinput' ? 'mic' : 'out'}: ${d.label}`);
+  });
+}
+
 async function box(choice: MicChoice) {
   const result: Result = { ...begin('box'), ...describeChoice(choice) };
   await guided(result, async (signal, bench) => {
@@ -319,6 +354,7 @@ async function box(choice: MicChoice) {
       new Promise<never>((_, reject) => signal.addEventListener('abort', () => reject(new Error('stopped')), { once: true })),
     ]);
     result.box = r;
+    result.identity = await identity(choice.processing, bench.setup?.micId);
     result.claimsWithMic = bench.claims();
   });
 }
@@ -387,7 +423,7 @@ function micUsed(r: Result): ReturnType<typeof micFromTaps> {
 
 function summary(r: Result): string {
   const lines: string[] = [];
-  const names = { 'self-check': 'Self-check', box: 'Box test', full: 'Full test', delay: 'Delay only', stability: 'Stability' };
+  const names = { 'self-check': 'Self-check', identify: 'Identify', box: 'Box test', full: 'Full test', delay: 'Delay only', stability: 'Stability' };
   lines.push(`${names[r.kind]} · ${new Date(r.at).toLocaleString()} · ${r.when}`);
   lines.push([r.output, r.setup].filter(Boolean).join(', '));
   if (r.checks) {
@@ -395,6 +431,12 @@ function summary(r: Result): string {
     lines.push(bad.length ? `${bad.length} of ${r.checks.length} failed:` : `All ${r.checks.length} checks passed`);
     for (const c of bad) lines.push(`✗ ${c.name}: ${c.detail}`);
   }
+  if (r.identity) {
+    const same = saved.results.filter((x) => x !== r && x.identity?.id === r.identity!.id && x.kind === 'identify').length;
+    lines.push(`Setup: ${r.identity.name}, ID ${r.identity.id}${r.identity.typeOnly ? ' (the type of device only)' : ''}`);
+    if (r.kind === 'identify') lines.push(same ? `Same ID as ${same} other result${same > 1 ? 's' : ''} here` : 'No other result here has this ID');
+  }
+  if (r.figure) lines.push(`Browser says, microphone closed: ${r.figure.middle} ms (${r.figure.low} to ${r.figure.high})`);
   if (r.mic) lines.push(`Asked for: ${r.mic}, echo cancellation ${r.processing ? 'on' : 'off'}`);
   if (r.offered) lines.push(`Browser offers: ${r.offered.join(', ')}`);
   if (r.settings) lines.push(`Got: ${r.settings.label || 'no name'}, ${r.settings.sampleRate ?? '?'} Hz, echo cancellation ${r.settings.echoCancellation === undefined ? 'unknown' : r.settings.echoCancellation ? 'on' : 'off'}`);
@@ -452,7 +494,7 @@ function keepNote() {
   field('note').value = '';
 }
 
-const report = () => ({ page: 'device-check', version: 4, sentAt: new Date().toISOString(), userAgent: navigator.userAgent, results: saved.results });
+const report = () => ({ page: 'device-check', version: 5, sentAt: new Date().toISOString(), userAgent: navigator.userAgent, results: saved.results });
 
 $('copy').onclick = async () => {
   keepNote();
@@ -489,7 +531,7 @@ let mics: MediaDeviceInfo[] | null = null;
 function micChoices(): MicChoice[] {
   const modes = field('processed').checked ? [false, true] : [false];
   return modes.flatMap((processing): MicChoice[] => [
-    { label: 'Chosen by the browser (AWNN today)', processing },
+    { label: 'Chosen by the browser', processing },
     ...(mics ?? []).map((m, i) => ({ deviceId: m.deviceId, label: m.label || `Microphone ${i + 1}`, processing })),
   ]);
 }
@@ -561,4 +603,5 @@ navigator.mediaDevices?.addEventListener?.('devicechange', async () => {
   showMics();
 });
 $('self').onclick = () => void selfCheck();
+$('identify').onclick = () => { if (!busy) void identify(); };
 showResults();

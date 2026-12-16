@@ -1,3 +1,5 @@
+import { openMicrophone, type AudioSetup } from '../../../packages/audio-latency/src/setup'
+
 export interface ClickSchedule {
   /** AudioContext time when each click was scheduled to play */
   clickTimes: number[]
@@ -28,42 +30,18 @@ export class VisualCalibrator {
   private source: MediaStreamAudioSourceNode | null = null
   private stream: MediaStream | null = null
 
+  /** What is being calibrated. Set by init(). */
+  setup: AudioSetup | null = null
+
   constructor(ctx: AudioContext) {
     this.ctx = ctx
   }
 
-  async init(stream?: MediaStream): Promise<void> {
-    if (stream) {
-      this.stream = stream
-    } else {
-      const isChrome = /Chrome/.test(navigator.userAgent)
-      let audio: MediaTrackConstraints
-      if (isChrome) {
-        audio = {
-          echoCancellation: { exact: false },
-          noiseSuppression: { exact: false },
-          autoGainControl: { exact: false },
-        } as unknown as MediaTrackConstraints
-      } else {
-        audio = {
-          echoCancellation: false,
-          noiseSuppression: false,
-          autoGainControl: false,
-          sampleRate: this.ctx.sampleRate,
-        }
-      }
-      try {
-        this.stream = await navigator.mediaDevices.getUserMedia({ audio } as MediaStreamConstraints)
-      } catch {
-        // Firefox may reject sampleRate constraint; retry without it
-        const fallback: MediaTrackConstraints = {
-          echoCancellation: false,
-          noiseSuppression: false,
-          autoGainControl: false,
-        }
-        this.stream = await navigator.mediaDevices.getUserMedia({ audio: fallback })
-      }
-    }
+  /** `processing`: as the app records, or the result belongs to another setup. */
+  async init(processing: boolean): Promise<void> {
+    const { stream, setup } = await openMicrophone({ processing, sampleRate: this.ctx.sampleRate })
+    this.stream = stream
+    this.setup = setup
 
     try {
       await this.ctx.audioWorklet.addModule('/worklets/calibration.worklet.js')
@@ -161,10 +139,6 @@ export class VisualCalibrator {
       outputLatencyMs: Math.round((this.ctx.outputLatency || 0) * 1000),
       baseLatencyMs: Math.round((this.ctx.baseLatency || 0) * 1000),
     }
-  }
-
-  get inputDeviceId(): string {
-    return this.stream?.getAudioTracks()[0]?.getSettings()?.deviceId || 'unknown'
   }
 
   cleanup(): void {

@@ -57,7 +57,14 @@
 </section>
 
 <section>
-  <h2>2. Microphones</h2>
+  <h2>2. This setup</h2>
+  <p>Checks whether the browser can tell this setup from another one. Silent, about 12 seconds. Press it with your headphones connected, again after reconnecting them, and once with another device.</p>
+  <button id="identify">Identify this setup</button>
+  <p class="note warn" id="identify-note"></p>
+</section>
+
+<section>
+  <h2>3. Microphones</h2>
   <p><b>Box test</b> (1–2 min): the delay, also when the earbuds barely hear each other. Put both in a small box; noise and handling are fine.</p>
   <p><b>Full test</b> (2–3 min): which microphone is really used, what it does to the sound, and the delay.</p>
   <p><b>Delay only</b> (50 s): repeat it after reconnecting or reloading.</p>
@@ -68,14 +75,14 @@
 </section>
 
 <section>
-  <h2>3. Results</h2>
+  <h2>4. Results</h2>
   <p id="empty">Nothing yet. Results stay on this device until you send them.</p>
   <div id="results"></div>
   <div id="send-box" hidden>
     <label>Anything else worth knowing?<input type="text" id="note" autocomplete="off"></label>
     <button id="copy">Copy results</button>
     <button id="upload" class="plain">Upload and get a link</button>
-    <p class="note">Anyone with the link can read the results. They include your notes and the microphones' names, but no recordings.</p>
+    <p class="note">Anyone with the link can read the results. They include your notes and the devices' names, but no recordings.</p>
     <p class="note" id="sent"></p>
     <button id="clear" class="plain">Delete results</button>
   </div>

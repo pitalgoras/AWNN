@@ -1,15 +1,16 @@
 /**
  * Sound output and microphone. Opens both the way AWNN does: a default AudioContext
- * created before the microphone, and the same microphone constraints as its
- * RecordingEngine, so that what is measured here also holds in the app.
+ * created before the microphone, and the microphone through openMicrophone(), which
+ * AWNN's RecordingEngine uses too, so that what is measured here also holds in the app.
  */
 import { buildDelayProbe, buildSteadySound, buildToneProbe, buildWakeTone, MAX_DELAY_S, measureDelay, tonesHeard, type DelayResult } from './analysis';
 import type { SoundSource } from './box-test';
 import { PERIOD } from './coded';
 import { RECORDER_NAME, RECORDER_SOURCE } from './recorder-worklet';
+import { openMicrophone, type AudioSetup } from './setup';
 
 export interface MicChoice {
-  /** Undefined: let the browser choose, as AWNN does today. */
+  /** Undefined: let the browser choose. */
   deviceId?: string;
   label: string;
   /** Echo cancellation, noise suppression and gain control. */
@@ -26,15 +27,6 @@ function within<T>(promise: Promise<T>, ms: number, what: string): Promise<T> {
   return Promise.race([promise, new Promise<never>((_, reject) => setTimeout(() => reject(new Error(`${what} did not respond`)), ms))]);
 }
 
-function constraints({ deviceId, processing }: MicChoice, sampleRate: number): MediaTrackConstraints {
-  const device = deviceId ? { deviceId: { exact: deviceId } } : {};
-  if (processing) return { ...device, echoCancellation: true, noiseSuppression: true, autoGainControl: true };
-  if (/Chrome/.test(navigator.userAgent)) {
-    return { ...device, echoCancellation: { exact: false }, noiseSuppression: { exact: false }, autoGainControl: { exact: false } };
-  }
-  return { ...device, echoCancellation: false, noiseSuppression: false, autoGainControl: false, sampleRate };
-}
-
 /** Microphones the browser offers. Names only show once the microphone was allowed. */
 export async function listMics(): Promise<MediaDeviceInfo[]> {
   const stream = await navigator.mediaDevices.getUserMedia({ audio: true });
@@ -48,6 +40,8 @@ export class Bench implements SoundSource {
   private recorder!: AudioWorkletNode;
   private source: MediaStreamAudioSourceNode | null = null;
   private stream: MediaStream | null = null;
+  /** What the open microphone belongs to. */
+  setup: AudioSetup | null = null;
   private constructor(readonly ctx: AudioContext) {}
 
   /** Call from a tap. */
@@ -66,7 +60,9 @@ export class Bench implements SoundSource {
 
   async openMic(choice: MicChoice) {
     this.closeMic();
-    this.stream = await navigator.mediaDevices.getUserMedia({ audio: constraints(choice, this.ctx.sampleRate) });
+    const { stream, setup } = await openMicrophone({ processing: choice.processing, sampleRate: this.ctx.sampleRate, deviceId: choice.deviceId, asDefault: !choice.deviceId });
+    this.stream = stream;
+    this.setup = setup;
     this.source = this.ctx.createMediaStreamSource(this.stream);
     this.source.connect(this.recorder);
     const track = this.stream.getAudioTracks()[0];
@@ -252,6 +248,19 @@ export class Bench implements SoundSource {
     player.connect(ctx.destination);
     player.start(ctx.currentTime + 0.3);
     try { await sleep(((lead + n) / sr) * 1000 + 900, signal); } finally { player.disconnect(); }
+  }
+
+  /**
+   * Keeps the output awake with a sound far too quiet to hear and calls `look` several
+   * times a second. For watching what the browser reports while the microphone is closed.
+   */
+  async idle(seconds: number, signal: AbortSignal, look: () => void) {
+    const player = this.player(buildSteadySound(this.sampleRate, 1), this.ctx.destination, 0.0003);
+    player.source.loop = true;
+    player.source.start();
+    try {
+      for (let t = 0; t < seconds; t += 0.25) { await sleep(250, signal); look(); }
+    } finally { player.stop(); }
   }
 
   /** Audio clock against the system clock over `seconds`: difference in ms. */

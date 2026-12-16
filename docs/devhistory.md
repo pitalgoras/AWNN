@@ -1595,3 +1595,31 @@ All three sounds gave the same delay: steady hiss 464.7 ms (confidence 46.3), on
 - The browser reported mostly 21 ms, so AWNN's guess without calibration would be about 52 ms here: takes about
   410 ms late. On the development computer the same guess is far too high over Bluetooth (about 724 ms).
 - One session. Whether the delay is the same after a reload or after reconnecting is the next question.
+
+## AE. Calibrations Filed Under the Audio Setup (2026-12-16)
+Decision: the same audio setup has the same delay, so one calibration per setup is enough and recognising the setup matters.
+
+### Problems
+- Calibrations were filed under microphone ID + reported output latency rounded to 5 ms. On the A14 that figure
+  switched between 17 and 21 ms during one test: two names for one setup.
+- The change listener compared `AudioContext.sinkId`, which stays empty in Chrome unless the app chooses an output. Only
+  the first change of a session was noticed.
+- The microphone was opened as "default", which is not an ID.
+
+### Now
+- `packages/audio-latency/src/setup.ts`, shared by AWNN and the test page: opens the microphone, names and recognises the setup.
+- A measured delay is used as it is. The guess is only for setups that were never calibrated.
+- Changes are noticed through `devicechange` (comparing setups, so unrelated events are ignored) and again before every take.
+- The banner names the device and says whether it is calibrated. The visual calibration records as the app does (raw or processed).
+- **Calibrations saved before this no longer match: calibrate again once.**
+- Known limit: on Android all Bluetooth headsets share one ID (see the package's README).
+
+### Metronome on the exact sample
+The worklet could only start a click at a block's edge, up to 2.7 ms late. It now counts from its place in the block.
+Found because `test:sync` was rebuilt: it records the metronome directly, instead of all output through a MediaStream, which
+added echoes of earlier clips and a delay that changed with the sound device. Clicks must now be within 0.5 ms; they are within 0.02.
+
+### How it was checked
+Unit tests (`setup.test.ts`, `latencyComp.test.ts`) and the built app in Chromium with the A14's device list imitated: 465 ms
+for the calibrated earbuds on every take, never for the phone's own microphone, also when the browser announced no change.
+Not tried on a phone yet.

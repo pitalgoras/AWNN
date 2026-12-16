@@ -7,6 +7,7 @@ import { RecordingEngine, RecordingConfig, RecordingCallbacks } from '../audio/r
 import { MetronomeEngine } from '../audio/metronome/MetronomeEngine';
 import { WelcomeBeep } from '../audio/calibration/WelcomeBeep';
 import { nextBeat, positionAt } from '../audio/time/timeline';
+import { currentSetup } from '../../packages/audio-latency/src/setup';
 import { perfLogger } from '../utils/PerformanceLogger';
 
 // Override WaveSurfer.prototype.load to catch unhandled promise rejections globally
@@ -45,7 +46,7 @@ export function useAudioEngine() {
   const audioContextRef = useRef<AudioContext | null>(null);
   const isPreRollingRef = useRef(false);
   const welcomeBeepRef = useRef<WelcomeBeep | null>(null);
-  const previousSinkIdRef = useRef<string | null>(null);
+  const setupKeyRef = useRef<string | null>(null);
   const [multitrack, setMultitrack] = useState<MultiTrack | null>(null);
   
   // Engine refs for modular audio architecture
@@ -248,36 +249,24 @@ const {
     });
   }, [outputLatencyMs, baseLatencyMs, extraLatencyMs, deviceLatencyCache]);
 
-  // Listen for device changes (headphone plug/unplug).
-  // 1s debounce + sinkId comparison to suppress spurious Firefox events.
+  // Tell when the audio setup changes (headphones plugged in, Bluetooth connected).
+  // Browsers also fire devicechange for unrelated reasons, so compare the setups.
+  // (Past: compared AudioContext.sinkId, which stays empty unless the app chooses an
+  // output, so only the first change of a session was noticed in Chrome.)
   useEffect(() => {
     let timer: ReturnType<typeof setTimeout> | null = null;
 
     const refresh = async () => {
-      const ctx = audioContextRef.current;
-      let currentSinkId: string | null = null;
-      if (ctx && typeof (ctx as any).sinkId === 'string') {
-        currentSinkId = (ctx as any).sinkId;
-      }
-
-      // Firefox fires devicechange on unrelated events; skip if sinkId unchanged.
-      if (currentSinkId !== null && currentSinkId === previousSinkIdRef.current) return;
-      previousSinkIdRef.current = currentSinkId;
-
-      useStore.getState().refreshAudioLatency();
       const state = useStore.getState();
-      // Show device change notification (will be dismissed after 6s by the banner component)
-      const inpDeviceId = state.deviceLatencyCache
-        ? Object.keys(state.deviceLatencyCache).find(k =>
-            k.endsWith(`-${Math.round((state.outputLatencyMs || 0) / 5) * 5}`))
-        : null;
-      const notifFingerprint = inpDeviceId || `unknown-${Math.round((state.outputLatencyMs || 0) / 5) * 5}`;
-      useStore.getState().setDeviceChangeNotif({
-        deviceFingerprint: notifFingerprint,
-        timestamp: Date.now(),
-        outputLatencyMs: state.outputLatencyMs || 0,
-        baseLatencyMs: state.baseLatencyMs || 0,
-      });
+      const setup = await currentSetup(!state.rawRecordingMode).catch(() => null);
+      if (!setup) return; // the microphone was never allowed
+      const before = setupKeyRef.current;
+      setupKeyRef.current = setup.key;
+      if (before === null || before === setup.key) return;
+      state.refreshAudioLatency();
+      // The open microphone belongs to the old setup. The next take opens the new one.
+      if (!useStore.getState().isRecording) recordingEngineRef.current?.stopForPlayback();
+      state.setDeviceChangeNotif({ setupKey: setup.key, name: setup.name, timestamp: Date.now() });
     };
 
     const debouncedRefresh = () => {
@@ -285,12 +274,14 @@ const {
       timer = setTimeout(refresh, 1000);
     };
 
+    setupKeyRef.current = null; // switching raw recording is not a device change
+    void refresh();
     navigator.mediaDevices?.addEventListener('devicechange', debouncedRefresh);
     return () => {
       navigator.mediaDevices?.removeEventListener('devicechange', debouncedRefresh);
       if (timer) clearTimeout(timer);
     };
-  }, []);
+  }, [rawRecordingMode]);
 
   // Stop playback when metronome master is disabled (but not during recording)
   useEffect(() => {

@@ -24,6 +24,7 @@ export const VisualCalibrationModal: React.FC<VisualCalibrationModalProps> = ({ 
   const [totalRoundtripMs, setTotalRoundtripMs] = useState(0);
   const [error, setError] = useState<string | null>(null);
   const [deviceFingerprint, setDeviceFingerprint] = useState('');
+  const [setupName, setSetupName] = useState('');
   const [deviceChanged, setDeviceChanged] = useState(false);
   const [wakeUpClicks, setWakeUpClicks] = useState(0);
 
@@ -41,8 +42,6 @@ export const VisualCalibrationModal: React.FC<VisualCalibrationModalProps> = ({ 
   const calibratorRef = useRef<VisualCalibrator | null>(null);
   const canvasRef = useRef<HTMLCanvasElement>(null);
 
-  const currentBrowserMs = outputLatencyMs + baseLatencyMs;
-
   const runCalibration = useCallback(async () => {
     setIsCalibrating(true);
     setError(null);
@@ -56,11 +55,11 @@ export const VisualCalibrationModal: React.FC<VisualCalibrationModalProps> = ({ 
       const calibrator = new VisualCalibrator(ctx);
       calibratorRef.current = calibrator;
 
-      await calibrator.init();
+      await calibrator.init(!useStore.getState().rawRecordingMode);
       const result = await calibrator.run(120, 8, wakeUpClicks);
 
-      const fp = `${calibrator.inputDeviceId}-${Math.round(result.outputLatencyMs / 5) * 5}`;
-      setDeviceFingerprint(fp);
+      setDeviceFingerprint(calibrator.setup!.key);
+      setSetupName(calibrator.setup!.name);
 
       const browserLatency = result.outputLatencyMs + result.baseLatencyMs;
       setTotalRoundtripMs(browserLatency);
@@ -195,7 +194,7 @@ export const VisualCalibrationModal: React.FC<VisualCalibrationModalProps> = ({ 
 
     setDeviceLatency({
       deviceFingerprint,
-      label: `Visual calibration (${capture.clicks.bpm}BPM, ${capture.clicks.clickTimes.length} clicks)`,
+      label: setupName,
       totalRoundtripMs,
       captureOutputLatencyMs: capture.outputLatencyMs,
       captureBaseLatencyMs: capture.baseLatencyMs,
@@ -391,7 +390,7 @@ export const VisualCalibrationModal: React.FC<VisualCalibrationModalProps> = ({ 
             <div className="bg-zinc-800/30 rounded-lg p-3 border border-zinc-800">
               <div className="flex items-center justify-between text-[9px]">
                 <span className="text-zinc-500">Device</span>
-                <span className="font-mono text-zinc-400 truncate ml-2 max-w-[200px]">{deviceFingerprint}</span>
+                <span className="font-mono text-zinc-400 truncate ml-2 max-w-[260px]">{setupName}</span>
               </div>
               <div className="flex items-center justify-between text-[9px] mt-1">
                 <span className="text-zinc-500">Browser at capture</span>
@@ -408,19 +407,10 @@ export const VisualCalibrationModal: React.FC<VisualCalibrationModalProps> = ({ 
                   </button>
                 </span>
               </div>
-              {(() => {
-                const capBrowser = capture.outputLatencyMs + capture.baseLatencyMs;
-                const hwDelta = totalRoundtripMs - capBrowser;
-                const totalEff = currentBrowserMs + hwDelta + extraLatencyMs;
-                return (
-                  <div className="flex items-center justify-between text-[9px] mt-1">
-                    <span className="text-zinc-500">Commit formula</span>
-                    <span className="font-mono text-zinc-400">
-                      browser+Δhw+extra = {currentBrowserMs}+{hwDelta}+{extraLatencyMs} = {totalEff}ms
-                    </span>
-                  </div>
-                );
-              })()}
+              <div className="flex items-center justify-between text-[9px] mt-1">
+                <span className="text-zinc-500">Correction (delay + fine-tune)</span>
+                <span className="font-mono text-zinc-400">{totalRoundtripMs} + {extraLatencyMs} = {totalRoundtripMs + extraLatencyMs}ms</span>
+              </div>
             </div>
 
             <div className="flex gap-2">

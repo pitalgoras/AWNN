@@ -73,7 +73,7 @@ export interface VoicingSegment {
 }
 
 export interface DeviceLatencyProfile {
-  deviceFingerprint: string;
+  deviceFingerprint: string; // AudioSetup key (past: microphone ID + reported latency; those entries no longer match)
   label?: string;
   totalRoundtripMs: number;
   captureOutputLatencyMs: number;
@@ -131,7 +131,7 @@ interface AppState {
   sampleRate: number; // AudioContext sample rate for anchor calculations
   outputLatencyMs: number; // AudioContext.outputLatency * 1000 (browser-reported output delay)
   baseLatencyMs: number; // AudioContext.baseLatency * 1000 (render quantum buffer delay)
-  deviceLatencyCache: Record<string, DeviceLatencyProfile>; // deviceFingerprint → cached calibration profile
+  deviceLatencyCache: Record<string, DeviceLatencyProfile>; // AudioSetup key → calibration
   startupDelayMs: number; // Estimated ms between onSetIsPlaying and actual playback start (dangerous)
   bufferSafetyMs: number; // Extra ms wait before START_RECORDING to ensure buffer is populated (dangerous)
   metronomeEnabled: boolean; // Master metronome toggle (default true)
@@ -142,7 +142,7 @@ interface AppState {
   isReady: boolean;
   /** Short message after a recording that left no clip. */
   recordingNotice: string | null;
-  deviceChangeNotif: { deviceFingerprint: string; timestamp: number; outputLatencyMs: number; baseLatencyMs: number } | null;
+  deviceChangeNotif: { setupKey: string; name: string; timestamp: number } | null;
 
   // Responsive Layout State
   trackHeight: number;
@@ -196,7 +196,7 @@ interface AppState {
   setWaveformQuality: (quality: 'low' | 'medium' | 'high') => void;
   setIsReady: (isReady: boolean) => void;
   setRecordingNotice: (notice: string | null) => void;
-  setDeviceChangeNotif: (notif: { deviceFingerprint: string; timestamp: number; outputLatencyMs: number; baseLatencyMs: number } | null) => void;
+  setDeviceChangeNotif: (notif: { setupKey: string; name: string; timestamp: number } | null) => void;
   setResponsiveLayout: (layout: { trackHeight: number, metronomeHeight: number, sidebarWidth: number }) => void;
   setSampleRate: (rate: number) => void;
   setAudioContextLatency: (outputLatencyMs: number, baseLatencyMs: number) => void;

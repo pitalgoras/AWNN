@@ -26,7 +26,7 @@
 ## Recording Flow (`RecordingEngine.startRecording`)
 
 1. **Punch-in time.** If stopped: `max(0, store.currentTime)`. If playing: decided in step 5. *(Past: `store.currentTime` in both cases. While playing that is up to 100 ms old and has output latency subtracted, so clips landed early.)*
-2. **Stream / worklet.** `initStream()` → `initAudioWorklet()` on first use (resume AudioContext **before** creating the `AudioWorkletNode` — Chrome doesn't wire the port on a suspended context).
+2. **Stream / worklet.** Before every take the setup is checked again; if it changed, or the microphone stopped, it is reopened. The device behind the browser's default is opened by its own ID. `initStream()` → `initAudioWorklet()` on first use (resume AudioContext **before** creating the `AudioWorkletNode` — Chrome doesn't wire the port on a suspended context).
 3. **Prime the buffer.** Stopped + pre-roll `none`: wait `headLength + bufferSafety` before continuing.
 4. **Seek.** `recordStartUserTime = punchInUserTime − secondsPerBar` when pre-roll is active, else `punchInUserTime`. Seek there only if not already playing.
 5. **Anchor.** All times are AudioContext times.
@@ -52,16 +52,14 @@
 
 ### Stop (`RecordingEngine.handleAudioWorkletStop`)
 1. Early-exit paths (no data, no track, no AudioContext, cancelled) all run `cleanup()` so `isRecording` never sticks `true`.
-2. **Latency compensation** — `outputLatency` / `baseLatency` read **directly from the AudioContext at stop time** (Chrome reports a stale 0–8 ms before audio flows; the store values are for display only):
-   ```
-   browserLatencyMs  = outputLatencyMs + baseLatencyMs
-   deviceFingerprint = `${inputDeviceId}-${round(outputLatencyMs / 5) × 5}`
-   ```
-   | Path | `latencyCompMs` |
+2. **Latency compensation** (`latencyComp.ts`, devhistory §AE). Calibrations are filed under the audio setup
+   (`packages/audio-latency/src/setup.ts`): microphone ID, output ID, and whether the browser processes the sound.
+   | Setup | `latencyCompMs` |
    |---|---|
-   | Cached profile with capture-time latencies (preferred) | `browserLatencyMs + (totalRoundtripMs − captureBrowserMs) + extraLatencyMs` |
-   | Legacy cached profile | `totalRoundtripMs + extraLatencyMs` |
-   | No profile | `browserLatencyMs + defaultHWCompMs(outputLatencyMs) + extraLatencyMs`, where `defaultHWCompMs = outputLatency === 0 ? 60 : round(1.25 × outputLatencyMs)` |
+   | Calibrated | `totalRoundtripMs + extraLatencyMs`: the measured delay as it is |
+   | Not calibrated | `outputLatency + baseLatency + defaultHWCompMs(outputLatency) + extraLatencyMs`, a guess from what the browser reports |
+
+   *(Past: filed under microphone ID + `outputLatency` rounded to 5 ms, and the change in browser-reported latency since calibrating was added to the measured delay. Older entries no longer match.)*
 3. **Placement** (`clipStart()`):
    ```
    head     = (anchoredFrame − firstFrame) / sampleRate   // what was really captured

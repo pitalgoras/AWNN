@@ -10,6 +10,8 @@ import { calculatePeaksAsync } from '../processing/audioUtils';
 import { clipStart, punchInWhilePlaying, type TimelineBase } from '../time/timeline';
 import { perfLogger } from '../../utils/PerformanceLogger';
 import type { DeviceLatencyProfile } from '../../store/useStore';
+import { currentSetup, openMicrophone, type AudioSetup } from '../../../packages/audio-latency/src/setup';
+import { latencyCompensation } from './latencyComp';
 
 export interface RecordingConfig {
   rawRecordingMode: boolean;
@@ -26,14 +28,7 @@ export interface RecordingConfig {
   bufferSafetyMs: number; // Extra ms wait to ensure buffer is populated
   audioContextRef: React.RefObject<AudioContext | null>;
   // AudioWorklet is mandatory - no useAudioWorklet option
-  deviceLatencyCache: Record<string, DeviceLatencyProfile>; // deviceFingerprint → cached calibration profile
-}
-
-export function defaultHWCompMs(outputLatencyMs: number): number {
-  // Firefox doesn't report outputLatency; fall back to a fixed estimate.
-  // Chrome reports the real PipelineWire/ALSA buffer delay after audio flows.
-  // The heuristic ~1.25x covers additional host audio pipeline buffering.
-  return outputLatencyMs === 0 ? 60 : Math.round(outputLatencyMs * 1.25);
+  deviceLatencyCache: Record<string, DeviceLatencyProfile>; // AudioSetup key → calibration
 }
 
 export interface RecordingCallbacks {
@@ -56,6 +51,8 @@ export class RecordingEngine {
 
   // Recording state
   private continuousMicStream: MediaStream | null = null;
+  private opening: Promise<void> | null = null;
+  private setup: AudioSetup | null = null; // what the open stream records with
   private recordingCancelled = false;
   private activeTrackId: string | null = null;
   private punchInUserTime = 0; // User Time where user pressed Record (for clip startPos)
@@ -95,46 +92,34 @@ export class RecordingEngine {
     }
   }
 
+  private async openMic(): Promise<void> {
+    const { stream, setup } = await openMicrophone({
+      processing: !this.config.rawRecordingMode,
+      sampleRate: this.config.audioContextRef?.current?.sampleRate,
+    });
+    this.continuousMicStream = stream;
+    this.setup = setup;
+    console.log('RecordingEngine mic:', setup.name, stream.getAudioTracks()[0]?.getSettings());
+  }
+
+  /** The open microphone still works and is still the one the setup would use. */
+  private async micIsCurrent(): Promise<boolean> {
+    const track = this.continuousMicStream?.getAudioTracks()[0];
+    if (!track || track.readyState === 'ended' || !this.audioWorkletNode) return false;
+    const now = await currentSetup(!this.config.rawRecordingMode);
+    return !now || now.key === this.setup?.key;
+  }
+
   async initializeForPlayback(): Promise<void> {
     this.cancelStopTimer();
-    if (this.continuousMicStream) {
-      console.warn('initializeForPlayback: already have stream, returning');
-      return;
-    }
-
-    if (!this.config.rawRecordingMode) {
-      this.continuousMicStream = await navigator.mediaDevices.getUserMedia({ audio: true });
-    } else {
-      const isChrome = /Chrome/.test(navigator.userAgent);
-      let audio: MediaTrackConstraints;
-      if (isChrome) {
-        audio = {
-          echoCancellation: { exact: false },
-          noiseSuppression: { exact: false },
-          autoGainControl: { exact: false },
-        };
-      } else {
-        audio = {
-          echoCancellation: false,
-          noiseSuppression: false,
-          autoGainControl: false,
-          sampleRate: this.config.audioContextRef?.current?.sampleRate,
-        };
-      }
-      this.continuousMicStream = await navigator.mediaDevices.getUserMedia({ audio } as MediaStreamConstraints);
-      const track = this.continuousMicStream.getAudioTracks()[0];
-      console.log('RecordingEngine initializeForPlayback mic settings:', track?.getSettings());
-    }
-
-    await this.initAudioWorklet();
+    if (this.opening) return this.opening;
+    if (this.continuousMicStream) return;
+    await this.initStream();
   }
 
   stopForPlayback(): void {
     this.cancelStopTimer();
-    if (!this.continuousMicStream) {
-      console.warn('stopForPlayback: no stream, returning');
-      return;
-    }
+    if (!this.continuousMicStream) return;
 
     if (this.audioWorkletNode) {
       this.audioWorkletNode.port.close();
@@ -175,43 +160,15 @@ export class RecordingEngine {
     return this.audioWorkletNode !== null;
   }
 
+  /** Opens the microphone afresh. Only one opening at a time: Play and Record may both ask. */
   async initStream(): Promise<void> {
     this.cancelStopTimer();
-    if (this.continuousMicStream) {
-      this.continuousMicStream.getTracks().forEach(t => t.stop());
-      this.continuousMicStream = null;
-    }
-
-    if (!this.config.rawRecordingMode) {
-      this.continuousMicStream = await navigator.mediaDevices.getUserMedia({ audio: true });
-    } else {
-      const isChrome = /Chrome/.test(navigator.userAgent);
-      let audio: any;
-      if (isChrome) {
-        audio = {
-          echoCancellation: { exact: false },
-          noiseSuppression: { exact: false },
-          autoGainControl: { exact: false },
-          googEchoCancellation: false,
-          googAutoGainControl: false,
-          googNoiseSuppression: false,
-          googHighpassFilter: false,
-          googTypingNoiseDetection: false,
-        };
-      } else {
-        audio = {
-          echoCancellation: false,
-          noiseSuppression: false,
-          autoGainControl: false,
-          sampleRate: this.config.audioContextRef?.current?.sampleRate,
-        };
-      }
-      this.continuousMicStream = await navigator.mediaDevices.getUserMedia({ audio } as MediaStreamConstraints);
-      const track2 = this.continuousMicStream.getAudioTracks()[0];
-      console.log('RecordingEngine initStream mic settings:', track2?.getSettings());
-    }
-
-    await this.initAudioWorklet();
+    this.opening ??= (async () => {
+      this.stopForPlayback();
+      await this.openMic();
+      await this.initAudioWorklet();
+    })().finally(() => { this.opening = null; });
+    return this.opening;
   }
 
   private async initAudioWorklet(): Promise<void> {
@@ -355,27 +312,8 @@ export class RecordingEngine {
     const outputLatencyMs = Math.round((audioContext.outputLatency || 0) * 1000);
     const baseLatencyMs = Math.round((audioContext.baseLatency || 0) * 1000);
 
-    // Check deviceLatencyCache (visual calibration system)
-    const inputDeviceId = this.continuousMicStream?.getAudioTracks()[0]?.getSettings()?.deviceId || 'unknown';
-    const deviceFingerprint = `${inputDeviceId}-${Math.round(outputLatencyMs / 5) * 5}`;
-    const cachedProfile = this.config.deviceLatencyCache?.[deviceFingerprint];
-
-    const browserLatencyMs = outputLatencyMs + baseLatencyMs;
-
-    let latencyCompMs: number;
-    if (cachedProfile && cachedProfile.captureOutputLatencyMs !== undefined) {
-      // New-style profile: compute hwDelta from calibrated total minus browser latency at capture time
-      const captureBrowserMs = cachedProfile.captureOutputLatencyMs + cachedProfile.captureBaseLatencyMs;
-      const hwDeltaMs = cachedProfile.totalRoundtripMs - captureBrowserMs;
-      latencyCompMs = browserLatencyMs + hwDeltaMs + (this.config.extraLatencyMs || 0);
-    } else if (cachedProfile) {
-      // Legacy profile (no capture latencies): use totalRoundtripMs directly
-      latencyCompMs = cachedProfile.totalRoundtripMs + (this.config.extraLatencyMs || 0);
-    } else {
-      // No cache — fall back to browser latency + HW heuristic + extra offset
-      const HW_COMP_MS = defaultHWCompMs(outputLatencyMs);
-      latencyCompMs = browserLatencyMs + HW_COMP_MS + (this.config.extraLatencyMs || 0);
-    }
+    const profile = this.setup ? this.config.deviceLatencyCache?.[this.setup.key] : undefined;
+    const latencyCompMs = latencyCompensation(profile, outputLatencyMs, baseLatencyMs, this.config.extraLatencyMs || 0);
     // The audio that was actually captured before the punch-in: shorter than
     // requested if the microphone had only just been opened.
     const headLength = Math.max(0, (anchoredFrame - firstFrame) / sampleRate);
@@ -406,8 +344,8 @@ export class RecordingEngine {
       ctxTimeAtStop: ctxTimeNow,
       secondsPerBar,
       secondsPerBeat,
-      deviceFingerprint,
-      hasCache: !!cachedProfile,
+      setup: this.setup?.name,
+      hasCache: !!profile,
     });
     perfLogger.log(24, trackId, startPos);
     this.callbacks.onAddPhrase(trackId, {
@@ -455,7 +393,9 @@ export class RecordingEngine {
       perfLogger.log(19, trackId, currentSessionId);
 
       // Ensure stream exists (will call initStream to initialize AudioWorklet)
-      if (!this.continuousMicStream) {
+      // A device may have changed without the browser saying so: check every time.
+      await this.opening;
+      if (!(await this.micIsCurrent())) {
         await this.initStream();
         perfLogger.log(20, this.recordingSessionId, 0);
       } else {

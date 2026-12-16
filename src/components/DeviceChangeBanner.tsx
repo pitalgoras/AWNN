@@ -19,7 +19,7 @@ export const DeviceChangeBanner: React.FC<Props> = ({ onOpenCalibration }) => {
 
   if (!deviceChangeNotif) return null;
 
-  const cachedProfile = deviceLatencyCache[deviceChangeNotif.deviceFingerprint];
+  const cachedProfile = deviceLatencyCache[deviceChangeNotif.setupKey];
   const isKnown = !!cachedProfile;
 
   return (
@@ -41,19 +41,12 @@ export const DeviceChangeBanner: React.FC<Props> = ({ onOpenCalibration }) => {
               </button>
             </div>
             <div className="mt-1 text-[10px] leading-snug text-zinc-400">
-              <span className="font-mono">{deviceChangeNotif.deviceFingerprint}</span>
-              <span className="mx-1">&middot;</span>
-              <span>out={deviceChangeNotif.outputLatencyMs}ms base={deviceChangeNotif.baseLatencyMs}ms</span>
+              {deviceChangeNotif.name}
             </div>
             {isKnown ? (
               <div className="mt-1.5 flex items-center gap-2">
                 <span className="text-[9px] text-emerald-400 font-mono">
-                  Stored: {cachedProfile.totalRoundtripMs}ms
-                  {cachedProfile.captureOutputLatencyMs !== undefined && (
-                    <span className="text-zinc-500">
-                      {' '}(Δhw={cachedProfile.totalRoundtripMs - (cachedProfile.captureOutputLatencyMs + cachedProfile.captureBaseLatencyMs)}ms)
-                    </span>
-                  )}
+                  Calibrated: {cachedProfile.totalRoundtripMs}ms
                 </span>
                 <button
                   onClick={() => { setDeviceChangeNotif(null); onOpenCalibration(); }}
@@ -72,7 +65,7 @@ export const DeviceChangeBanner: React.FC<Props> = ({ onOpenCalibration }) => {
                   <Eye className="w-2.5 h-2.5" />
                   Calibrate
                 </button>
-                <span className="ml-1.5 text-[9px] text-amber-300/70">Recommended for new device</span>
+                <span className="ml-1.5 text-[9px] text-amber-300/70">Not calibrated: takes may land early or late</span>
               </div>
             )}
           </div>
