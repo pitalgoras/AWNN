@@ -27,7 +27,8 @@ levelled first. Confidence is the best delay's strength against the next best; s
 | Sound 30 dB below the handling noise | 9.5 or more | 11.0 or more |
 | Sound 36 dB below | 6.4 or more | 7.6 or more |
 
-It needs 2 to be sure. **Not known yet:** what real earbuds do to each kind of sound. They may remove their own sound or
+It needs 2 to be sure. First real earbuds (Samsung A14): all three sounds agreed within 0.1 ms, steady hiss clearest.
+**Not known yet:** what other earbuds do to each kind of sound. They may remove their own sound or
 treat steady hiss as noise; that is what "explore" finds out.
 
 ## Other tests (`src/analysis.ts`)

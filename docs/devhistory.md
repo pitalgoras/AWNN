@@ -1585,4 +1585,13 @@ Its built-in speaker and microphone are broken, so whatever was heard came from 
   over time instead of looking for loud beeps. In simulation the six chirps fail with the sound 20 dB below the handling
   noise; the coded pattern is still found at 36 dB below. In Chromium with a simulated microphone at roughly 50 dB
   below: 300.7 ms twice (280 simulated + about 20 of the simulated microphone), and no number from a deaf microphone.
-- Method, figures and limits: `packages/audio-latency/README.md`. Not tried on real earbuds yet.
+- Method, figures and limits: `packages/audio-latency/README.md`. First real result below.
+
+### First real measurement (2026-12-16): Samsung A14, Bluetooth earbuds, Chrome 158
+Box test, "Default" microphone, processing off: **465.1 ms**, measured and confirmed within 0.5 ms, 8 s each.
+All three sounds gave the same delay: steady hiss 464.7 ms (confidence 46.3), on/off hiss 464.6 (13.3), chirps 464.6 (9.3).
+- Steady hiss was **not** removed by these earbuds; it was the clearest. Best below 3.4 kHz (on/off hiss up to 7 kHz).
+- The confirmation was much weaker than the rest (2.7, needs 2). Not explained; perhaps the earbuds moved.
+- The browser reported mostly 21 ms, so AWNN's guess without calibration would be about 52 ms here: takes about
+  410 ms late. On the development computer the same guess is far too high over Bluetooth (about 724 ms).
+- One session. Whether the delay is the same after a reload or after reconnecting is the next question.

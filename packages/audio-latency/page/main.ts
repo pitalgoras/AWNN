@@ -39,6 +39,7 @@ interface Result {
   tones?: number[];
   checks?: { name: string; ok: boolean; detail: string }[];
   stoppedBy?: string;
+  note?: string;
 }
 
 /* ── Saved answers and results ───────────────────────── */
@@ -49,7 +50,8 @@ const saved: { results: Result[]; fields: Record<string, string> } = (() => {
 const save = () => { try { localStorage.setItem(STORE, JSON.stringify(saved)); } catch { /* private mode: keep going */ } };
 
 const field = (id: string) => $<HTMLInputElement>(id);
-for (const id of ['output', 'setup', 'volume', 'note']) {
+delete saved.fields.note; // (Past: kept between visits, so an old note went out with new results.)
+for (const id of ['output', 'setup', 'volume']) {
   if (saved.fields[id]) field(id).value = saved.fields[id];
   field(id).addEventListener('input', () => { saved.fields[id] = field(id).value; save(); showVolume(); });
 }
@@ -424,6 +426,7 @@ function summary(r: Result): string {
   }
   if (r.tones) lines.push(`Tones: ${describeReach(r.tones)}`);
   if (r.stoppedBy) lines.push(`Ended early: ${r.stoppedBy}`);
+  if (r.note) lines.push(`Note: ${r.note}`);
   return lines.join('\n');
 }
 
@@ -438,13 +441,26 @@ function showResults() {
   $('send-box').hidden = saved.results.length === 0;
 }
 
-const report = () => ({ page: 'device-check', version: 3, sentAt: new Date().toISOString(), userAgent: navigator.userAgent, note: field('note').value, results: saved.results });
+/** The note belongs to the newest result: it is stored there once, and the field is free for the next one. */
+function keepNote() {
+  const note = field('note').value.trim();
+  if (note && saved.results.length) {
+    saved.results[0].note = [saved.results[0].note, note].filter(Boolean).join(' / ');
+    save();
+    showResults();
+  }
+  field('note').value = '';
+}
+
+const report = () => ({ page: 'device-check', version: 4, sentAt: new Date().toISOString(), userAgent: navigator.userAgent, results: saved.results });
 
 $('copy').onclick = async () => {
-  const text = `${saved.results.map(summary).join('\n\n')}\n\n${field('note').value}\n${JSON.stringify(report())}`;
+  keepNote();
+  const text = `${saved.results.map(summary).join('\n\n')}\n\n${JSON.stringify(report())}`;
   try { await navigator.clipboard.writeText(text); $('sent').textContent = 'Copied.'; } catch { $('sent').textContent = 'Copying is blocked here. Use the link instead.'; }
 };
 $('upload').onclick = async () => {
+  keepNote();
   const button = $<HTMLButtonElement>('upload');
   button.disabled = true;
   $('sent').textContent = 'Uploading…';
