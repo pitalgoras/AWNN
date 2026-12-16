@@ -8,7 +8,7 @@ import type { Hints, RestartSource } from './restart-test';
 import { PERIOD } from './coded';
 import { RECORDER_NAME, RECORDER_SOURCE } from './recorder-worklet';
 import { openMicrophone, type AudioSetup } from './setup';
-import { openSteadyMicrophone } from './steady-mic';
+import { openSteadyMicrophone, StallWatch } from './steady-mic';
 
 export interface MicChoice {
   /** Undefined: let the browser choose. */
@@ -38,6 +38,10 @@ export async function listMics(): Promise<MediaDeviceInfo[]> {
 
 export class Bench implements RestartSource {
   private recordingId = 0;
+  /** Follows the engine's clock all along; `mark` is its state when the connection was made. */
+  private watch = new StallWatch();
+  private mark = 0;
+  private timer: ReturnType<typeof setInterval> | null = null;
   private steady: { close(): void } | null = null;
   private recorder!: AudioWorkletNode;
   private source: MediaStreamAudioSourceNode | null = null;
@@ -57,6 +61,7 @@ export class Bench implements RestartSource {
     bench.recorder = new AudioWorkletNode(bench.ctx, RECORDER_NAME, { numberOfInputs: 1, numberOfOutputs: 1, channelCount: 1 });
     bench.recorder.port.start();
     bench.recorder.connect(bench.ctx.destination); // silent, keeps it running
+    bench.timer = setInterval(() => bench.watch.sample(performance.now(), bench.ctx.currentTime * 1000), 50);
     return bench;
   }
 
@@ -68,6 +73,7 @@ export class Bench implements RestartSource {
     this.source = mic.source;
     this.setup = mic.setup;
     this.steady = mic;
+    this.mark = this.watch.lostMs;
   }
 
   async openMic(choice: MicChoice) {
@@ -93,13 +99,14 @@ export class Bench implements RestartSource {
     this.source?.disconnect();
     this.source = this.ctx.createMediaStreamSource(this.stream);
     this.source.connect(this.recorder);
+    this.mark = this.watch.lostMs;
   }
 
   hints(): Hints {
     const track = this.stream?.getAudioTracks()[0] as (MediaStreamTrack & { stats?: { averageLatency?: number; latency?: number } }) | undefined;
     const ms = (v: unknown, unit = 1) => (typeof v === 'number' && Number.isFinite(v) ? Math.round(v * unit * 10) / 10 : undefined);
     const settings = track?.getSettings() as (MediaTrackSettings & { latency?: number }) | undefined;
-    return { output: this.claims().output, inputBuffer: ms(settings?.latency, 1000), inputLatency: ms(track?.stats?.averageLatency ?? track?.stats?.latency) };
+    return { output: this.claims().output, stoodStill: Math.round((this.watch.lostMs - this.mark) * 10) / 10, inputBuffer: ms(settings?.latency, 1000), inputLatency: ms(track?.stats?.averageLatency ?? track?.stats?.latency) };
   }
 
   closeMic() {
@@ -111,6 +118,7 @@ export class Bench implements RestartSource {
   }
 
   async close() {
+    if (this.timer) clearInterval(this.timer);
     this.closeMic();
     await this.ctx.close().catch(() => undefined);
   }

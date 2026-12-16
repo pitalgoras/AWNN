@@ -1720,11 +1720,29 @@ Seventh full test on the A14 (Skullcandy Dime 3 earbuds, phone's microphone as "
 - `packages/audio-latency/src/steady-mic.ts` opens the microphone, waits until the route has settled, and opens it again: always on
   Android, elsewhere only if the engine stood still (its clock fell behind the system's). Recording and the visual calibration
   both use it, so they measure and correct the same delay.
-- It keeps watching. If the engine stands still later, the microphone is opened again before the next take. A stall **during** a
-  take is only logged: the rest of that take lands late.
-- The first take after the microphone was closed starts about 2 s later on Android ("Getting the microphone ready…"), about 1 s elsewhere. Play already
-  opens it, and takes in a row do not wait. It still closes after 15 s without use.
+- It keeps watching for later stalls, see "No waiting between takes". A stall **during** a take is only logged: the rest of that
+  take lands late.
+- The first take after the microphone was closed starts 2 to 3 s later on Android ("Getting the microphone ready…"), about 1 s
+  elsewhere. Play already opens it.
 - Pressing Record again while it gets ready no longer starts a second recording, and a replaced engine leaves no microphone open.
 
 Checked in the built app in Chromium, as Android and as a computer, with an imitated microphone. The Full test has a round
 "Microphone opened as AWNN does it" to confirm it on phones. Not tried on a phone yet.
+
+### No waiting between takes (2026-12-16)
+The user found 2 s before a take too long, above all with the count-in off, and asked whether the take could be shifted instead.
+Playback's own changes do not matter between tracks: they all move together, anchored to the same zero. Only the microphone's queue
+is extra, and it grows by the time the engine stood still, which the two clocks show.
+
+- **After a stall the take is shifted by that time** (`extraMs()`), without opening anything, as long as it is at most half of what the
+  queue can hold (120 ms on the A14). Beyond that the queue may be full and the figure too large: then the microphone is
+  opened again first.
+- While nothing plays or records, the microphone is opened again in the background after a stall, or after a change of device.
+- It stays open for 10 minutes without use *(past: 15 s)*.
+- With the count-in off, Record waited 0.6 s every time to fill the head buffer. Now only for what is missing.
+- The calibration slider goes to 650 ms *(past: 500)*.
+
+Built app in Chromium, imitating Android, count-in off: 0.1 s from Record to recording between takes, also right after a 60 ms stall
+(corrected by 465 + 63 ms) and after a change of device; 2.7 s cold or right after a 400 ms stall. Chromium 131 confirms that
+a stall adds its own length (§AF). **On a phone this estimate is not confirmed yet:** the Full test now shows how long the engine stood
+still next to each delay.

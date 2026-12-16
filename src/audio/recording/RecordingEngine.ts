@@ -56,13 +56,18 @@ export class RecordingEngine {
   private mic: SteadyMic | null = null;
   private opening: Promise<void> | null = null;
   private starting = false; // between pressing Record and recording
+  private keepReady: ReturnType<typeof setInterval> | null = null;
+  private lastOpened = 0;
+  private bufferSince = 0; // the rolling buffer has been filling since then
+  private takeExtraMs = 0; // delay the open microphone had gained when the take began
   private disposed = false;
   private recordingCancelled = false;
   private activeTrackId: string | null = null;
   private punchInUserTime = 0; // User Time where user pressed Record (for clip startPos)
   private recordingSessionId = 0;
 
-  // Idle timer: releases mic resources after 15s of inactivity
+  // Idle timer: releases the microphone after 10 minutes without playing or recording.
+  // (Past: 15 s. Opening it takes about 2 s on Android, too long between takes.)
   private stopTimer: ReturnType<typeof setTimeout> | null = null;
 
   // Rolling buffer head length from config (defaults to 1s)
@@ -97,13 +102,33 @@ export class RecordingEngine {
 
   /**
    * The open microphone still works, is still the one this setup would use, and its
-   * delay has not grown because the audio engine stood still.
+   * delay is known, even if the audio engine stood still.
    */
   private async micIsCurrent(): Promise<boolean> {
     const mic = this.mic;
-    if (!mic || !this.audioWorkletNode || mic.hasStalled() || mic.stream.getAudioTracks()[0]?.readyState === 'ended') return false;
+    if (!mic || !this.audioWorkletNode || mic.extraMs() === null || mic.stream.getAudioTracks()[0]?.readyState === 'ended') return false;
     const now = await currentSetup(!this.config.rawRecordingMode);
     return !now || now.key === mic.setup.key;
+  }
+
+  /**
+   * After a stall, opens the microphone again while nobody needs it, so that the next
+   * take neither waits nor depends on an estimate. Not during playback: with a Bluetooth
+   * microphone it could be heard.
+   */
+  private freshenMic(): void {
+    const busy = this.opening || this.starting || this.activeTrackId || this.config.isPlaying;
+    if (!this.mic?.hasStalled() || busy || this.config.audioContextRef?.current?.state !== 'running') return;
+    if (Date.now() - this.lastOpened < 10000) return; // a device that keeps stalling
+    const idleSince = this.stopTimer !== null;
+    this.initStream().then(() => { if (idleSince && !this.config.isPlaying) this.scheduleStopPlayback(); }, (e) => console.warn('RecordingEngine: microphone not ready:', e));
+  }
+
+  /** The audio setup changed: get the new microphone ready, if one was open. */
+  deviceChanged(): void {
+    if (!this.mic || this.opening || this.starting || this.activeTrackId) return;
+    this.closeMic();
+    this.initStream().then(() => { if (!this.config.isPlaying) this.scheduleStopPlayback(); }, (e) => console.warn('RecordingEngine: microphone not ready:', e));
   }
 
   async initializeForPlayback(): Promise<void> {
@@ -120,6 +145,8 @@ export class RecordingEngine {
   }
 
   private closeMic(): void {
+    if (this.keepReady) clearInterval(this.keepReady);
+    this.keepReady = null;
     this.mic?.close();
     this.mic = null;
     if (this.audioWorkletNode) {
@@ -129,7 +156,7 @@ export class RecordingEngine {
     }
   }
 
-  scheduleStopPlayback(delay = 15000): void {
+  scheduleStopPlayback(delay = 600000): void {
     this.cancelStopTimer();
     this.stopTimer = setTimeout(() => {
       this.stopTimer = null;
@@ -167,6 +194,8 @@ export class RecordingEngine {
         // The engine may have been replaced meanwhile: leave no microphone open.
         if (this.disposed) { mic.close(); throw new Error('Recording engine was closed'); }
         this.mic = mic;
+        this.lastOpened = this.bufferSince = Date.now();
+        this.keepReady ??= setInterval(() => this.freshenMic(), 1000);
         console.log('RecordingEngine mic:', mic.setup.name, mic.stream.getAudioTracks()[0]?.getSettings());
       } catch (e) {
         this.closeMic();
@@ -224,6 +253,7 @@ export class RecordingEngine {
       this.audioWorkletNode.port.onmessage = (e) => {
         const data = e.data;
         if (data.type === 'RECORDING_STOPPED') {
+          this.bufferSince = Date.now(); // the take emptied it
           console.warn('[ENGINE] RECORDING_STOPPED received', { sessionId: data.sessionId, curSession: this.recordingSessionId, cancelled: this.recordingCancelled, audioLen: data.audioData?.length });
           // Session ID check — discard stale messages from previous recordings
           if (data.sessionId !== undefined && data.sessionId !== this.recordingSessionId) {
@@ -312,8 +342,9 @@ export class RecordingEngine {
     const baseLatencyMs = Math.round((audioContext.baseLatency || 0) * 1000);
 
     const profile = this.mic ? this.config.deviceLatencyCache?.[this.mic.setup.key] : undefined;
-    if (this.mic?.hasStalled()) console.warn('RecordingEngine: the audio engine stood still since the microphone was opened; this take may land late');
-    const latencyCompMs = latencyCompensation(profile, outputLatencyMs, baseLatencyMs, this.config.extraLatencyMs || 0);
+    const grown = this.mic ? (this.mic.extraMs() ?? Infinity) - this.takeExtraMs : 0;
+    if (grown > 0) console.warn('RecordingEngine: the audio engine stood still during this take; what follows lands late by ms:', grown);
+    const latencyCompMs = latencyCompensation(profile, outputLatencyMs, baseLatencyMs, this.config.extraLatencyMs || 0) + this.takeExtraMs;
     // The audio that was actually captured before the punch-in: shorter than
     // requested if the microphone had only just been opened.
     const headLength = Math.max(0, (anchoredFrame - firstFrame) / sampleRate);
@@ -426,8 +457,9 @@ export class RecordingEngine {
 
       // For "none" + not playing: prime the buffer (wait for rolling buffer to accumulate head audio)
       if (!isCurrentlyPlaying && effectivePreRollMode === 'none') {
-        const waitTime = this.headLength * 1000 + bufferSafety * 1000;
-        await new Promise(resolve => setTimeout(resolve, waitTime));
+        // Only for what is missing. (Past: always the full time.)
+        const missing = this.headLength * 1000 + bufferSafety * 1000 - (Date.now() - this.bufferSince);
+        if (missing > 0) await new Promise(resolve => setTimeout(resolve, missing));
       }
 
       // Calculate record start time (for seeking to pre-roll start)
@@ -463,6 +495,7 @@ export class RecordingEngine {
         punchInCtxTime = startAt + (punchInUserTime - recordStartUserTime);
       }
       this.punchInUserTime = punchInUserTime;
+      this.takeExtraMs = this.mic?.extraMs() ?? 0;
 
       this.audioWorkletNode.port.postMessage({
         type: 'START_RECORDING',

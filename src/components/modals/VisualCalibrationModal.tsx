@@ -6,6 +6,9 @@ import { LatencyCalibrator, LatencyCalibrationResult, ProbeCycleData } from '../
 import { Play, RotateCcw, Check, AlertTriangle, Bluetooth, Info } from 'lucide-react';
 import { ProbeMonitor } from './ProbeMonitor';
 
+/** Bluetooth earbuds were measured at 510 ms. */
+const MAX_DELAY_MS = 650;
+
 interface VisualCalibrationModalProps {
   show: boolean;
   onClose: () => void;
@@ -323,7 +326,7 @@ export const VisualCalibrationModal: React.FC<VisualCalibrationModalProps> = ({ 
                 <input
                   type="range"
                   min="0"
-                  max="500"
+                  max={MAX_DELAY_MS}
                   step="1"
                   value={totalRoundtripMs}
                   onChange={(e) => setTotalRoundtripMs(parseInt(e.target.value))}
@@ -332,7 +335,7 @@ export const VisualCalibrationModal: React.FC<VisualCalibrationModalProps> = ({ 
                 <div className="flex justify-between mt-1 text-[9px] font-bold text-zinc-600 uppercase tracking-tighter">
                   <span>0ms</span>
                   <span>Browser: {capture.outputLatencyMs + capture.baseLatencyMs}ms</span>
-                  <span>500ms</span>
+                  <span>{MAX_DELAY_MS}ms</span>
                 </div>
               </div>
 
@@ -344,7 +347,7 @@ export const VisualCalibrationModal: React.FC<VisualCalibrationModalProps> = ({ 
                   -1ms
                 </button>
                 <button
-                  onClick={() => setTotalRoundtripMs(Math.min(500, totalRoundtripMs + 1))}
+                  onClick={() => setTotalRoundtripMs(Math.min(MAX_DELAY_MS, totalRoundtripMs + 1))}
                   className="flex-1 py-1 bg-zinc-800 hover:bg-zinc-700 text-zinc-400 rounded text-[10px] font-bold"
                 >
                   +1ms

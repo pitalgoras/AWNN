@@ -13,7 +13,7 @@
 import { quickDelay, type SoundSource } from './box-test';
 
 /** What the browser reports, in ms. Recorded to look for a link with the delay, never used as one. */
-export interface Hints { output: number; inputBuffer?: number; inputLatency?: number }
+export interface Hints { output: number; inputBuffer?: number; inputLatency?: number; stoodStill?: number }
 
 export interface RestartSource extends SoundSource {
   hints(): Hints;

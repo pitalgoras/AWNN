@@ -1,5 +1,5 @@
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
-import { openSteadyMicrophone, StallWatch, STALL_MS } from '../src/steady-mic';
+import { extraDelay, openSteadyMicrophone, StallWatch, STALL_MS } from '../src/steady-mic';
 
 describe('StallWatch', () => {
   /** Runs both clocks for `ms`; the engine moves in bursts of 40 ms, as with Bluetooth. */
@@ -19,6 +19,19 @@ describe('StallWatch', () => {
       expect(Math.abs(w.lostMs - stall)).toBeLessThan(15);
       expect(w.lostMs).toBeGreaterThan(STALL_MS);
     }
+  });
+});
+
+describe('extraDelay', () => {
+  it('is the length of the stall while the queue has room', () => {
+    expect(extraDelay(5, 40, 5)).toBe(0);
+    expect(extraDelay(100, 40, 5)).toBe(100); // Samsung A14: 40 ms blocks, room for 240
+    expect(extraDelay(51, 10, 10.7)).toBe(51); // measured in Chromium on Linux
+  });
+  it('does not guess once the queue may be full', () => {
+    expect(extraDelay(179, 40, 5)).toBeNull();
+    expect(extraDelay(100, 10, 10.7)).toBeNull();
+    expect(extraDelay(100, undefined, 5)).toBeNull();
   });
 });
 
@@ -87,6 +100,7 @@ describe('openSteadyMicrophone', () => {
     d.stall(60);
     await vi.advanceTimersByTimeAsync(1000);
     expect(mic.hasStalled()).toBe(true);
+    expect(mic.extraMs()).toBeNull(); // 60 ms is more than half of a queue of unknown size
     mic.close();
     expect(d.opened[0].stopped).toBe(true);
     expect(vi.getTimerCount()).toBe(0);

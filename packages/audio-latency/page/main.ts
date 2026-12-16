@@ -9,7 +9,7 @@ import { currentSetup, describeMic, realDefault } from '../src/setup';
 const $ = <T extends HTMLElement = HTMLElement>(id: string) => document.getElementById(id) as T;
 const STORE = 'awnn-device-check';
 /** Goes into every report, and is shown on the page. Raise it when a test changes. */
-const VERSION = 10;
+const VERSION = 11;
 const PER_ROUND = 3;
 /** What was done before each round of delays. */
 const ROUNDS = ['Microphone opened', 'Connection rebuilt, microphone left open', 'Microphone reopened', 'Microphone opened as AWNN does it'];
@@ -485,7 +485,7 @@ function summary(r: Result): string {
       const values = good.map((x) => x.delayMs!).sort((a, b) => a - b);
       lines.push(`Delay: ${values[values.length >> 1].toFixed(1)} ms, from ${values[0].toFixed(1)} to ${values[values.length - 1].toFixed(1)} (${good.length} of ${r.runs.length} measured)`);
       for (const round of [...new Set(r.runs.map((x) => x.round))]) {
-        lines.push(`  ${r.kind === 'stability' ? 'In order' : r.rounds?.[round - 1]?.name ?? (round === 1 ? ROUNDS[0] : round === 2 && !r.rounds ? ROUNDS[2] : 'Unfinished')}: ${r.runs.filter((x) => x.round === round).map((x) => x.delayMs?.toFixed(1) ?? '–').join(', ')}`);
+        lines.push(`  ${r.kind === 'stability' ? 'In order' : r.rounds?.[round - 1]?.name ?? (round === 1 ? ROUNDS[0] : round === 2 && !r.rounds ? ROUNDS[2] : 'Unfinished')}: ${r.runs.filter((x) => x.round === round).map((x) => x.delayMs?.toFixed(1) ?? '–').join(', ')}${r.rounds?.[round - 1]?.hints.stoodStill === undefined ? '' : ` (engine stood still ${r.rounds[round - 1].hints.stoodStill} ms)`}`);
       }
     }
   }

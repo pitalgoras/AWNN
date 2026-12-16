@@ -177,7 +177,9 @@ The code is in [`packages/audio-latency`](../../packages/audio-latency/README.md
 
 1. Open the microphone and wait until `outputLatency` has settled, about a second.
 2. Close it and open it again. On Android always; elsewhere only if `currentTime` fell behind `performance.now()`.
-3. Keep comparing the two clocks. If the engine stands still later, repeat step 2 before the next take.
+3. Keep comparing the two clocks. If the engine stands still later, shift the next recording by that time, or repeat step 2 while
+   nobody is recording. The shift only holds while the queue is not full; we trust it up to half of its room. *On phones this shift is
+   not confirmed yet.*
 4. Measure the delay through the air, once per audio setup, with the microphone opened in the same way.
 
 Why reopening gives the same delay each time and a new connection does not, we have not proven. Probably a fresh microphone

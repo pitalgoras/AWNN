@@ -265,8 +265,7 @@ const {
       setupKeyRef.current = setup.key;
       if (before === null || before === setup.key) return;
       state.refreshAudioLatency();
-      // The open microphone belongs to the old setup. The next take opens the new one.
-      if (!useStore.getState().isRecording) recordingEngineRef.current?.stopForPlayback();
+      recordingEngineRef.current?.deviceChanged();
       state.setDeviceChangeNotif({ setupKey: setup.key, name: setup.name, timestamp: Date.now() });
     };
 

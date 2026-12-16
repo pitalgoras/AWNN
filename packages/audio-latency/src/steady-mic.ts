@@ -42,9 +42,25 @@ export interface SteadyMic {
   stream: MediaStream;
   source: MediaStreamAudioSourceNode;
   setup: AudioSetup;
-  /** The engine stood still since this microphone was opened: the delay has grown. Open it again. */
+  /** The engine stood still since this microphone was opened: the delay has grown. */
   hasStalled(): boolean;
+  /**
+   * How much the delay has grown, in ms, or null if that cannot be told: the queue may be
+   * full, and then it grew by less than the engine stood still. Open the microphone again.
+   */
+  extraMs(): number | null;
   close(): void;
+}
+
+/**
+ * What a stall has added to the delay. Chromium's queue holds six reads, and a stall adds
+ * its own length until it is full; half of its room is taken as certain.
+ */
+export function extraDelay(lostMs: number, blockMs: number | undefined, batchMs: number): number | null {
+  if (lostMs <= STALL_MS) return 0;
+  const block = blockMs || 10;
+  const room = 6 * Math.max(1, Math.ceil(batchMs / block)) * block;
+  return lostMs <= room / 2 ? lostMs : null;
 }
 
 const wait = (ms: number) => new Promise<void>((r) => setTimeout(r, ms));
@@ -62,6 +78,10 @@ async function openOnce(ctx: AudioContext, options: OpenOptions, connect: (sourc
     return {
       stream, source, setup,
       hasStalled: () => watch.lostMs > STALL_MS,
+      extraMs: () => {
+        const settings = stream.getAudioTracks()[0]?.getSettings() as (MediaTrackSettings & { latency?: number }) | undefined;
+        return extraDelay(watch.lostMs, settings?.latency && settings.latency * 1000, (ctx.baseLatency || 0) * 1000);
+      },
       close: () => { clearInterval(timer); source.disconnect(); stream.getTracks().forEach((t) => t.stop()); },
     };
   } catch (e) { clearInterval(timer); throw e; }
