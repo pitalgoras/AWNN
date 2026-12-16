@@ -44,6 +44,10 @@ describe('identifySetup', () => {
     expect(key(w, false, 'lap')).toBe(keys[1]); // opened by name, or by being the default
     expect(key(phone('Headset earpiece', 'Speakerphone'))).not.toBe(key(a14));
   });
+  it('tells the phone\'s microphone with Bluetooth earbuds from the same microphone without', () => {
+    expect(key(a14, false, 'id-Speakerphone')).not.toBe(key(phone('Headset earpiece', 'Speakerphone'), false, 'id-Speakerphone'));
+    expect(key(phone('Speakerphone', 'Bluetooth headset', 'Headset earpiece'), false, 'id-Speakerphone')).toBe(key(a14, false, 'id-Speakerphone')); // Android changes the order
+  });
   it('ignores devices that are only plugged in, when it knows which ones are used', () => {
     expect(key([...windows('USB mic', 'Earbuds'), dev('output', 'Monitor', 'hdmi', 'g9')])).toBe(key(windows('USB mic', 'Earbuds')));
   });

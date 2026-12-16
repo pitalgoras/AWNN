@@ -1749,3 +1749,13 @@ Built app in Chromium, imitating Android, count-in off: 0.1 s from Record to rec
 (corrected by 465 + 63 ms) and after a change of device; 2.7 s cold or right after a 400 ms stall. Chromium 131 confirms that
 a stall adds its own length (§AF). **On a phone this estimate is not confirmed yet:** the Full test now shows how long the engine stood
 still next to each delay.
+
+## AH. Same Microphone, Another Output, Same ID (2026-12-16)
+Version 11 of the test page on the A14, entered as Skullcandy Dime 3. This time Chrome offered **no Bluetooth microphone**, and the sound was the same
+with the microphone on.
+- **Stability:** 376.2 ms for 3 minutes, 11 of 12 within 0.15 ms, the first 1.2 ms higher. Phone's microphone, opened right after the engine started.
+- **The day's earlier tests** of the same microphone, with a Bluetooth microphone in the list, gave 508 to 509 ms after reopening. Not explained:
+  another connection (media only), another device, or the fresh audio engine. The Restart test compares the last two.
+- Both had the same ID, so AWNN would have corrected one with the other's calibration, 133 ms off. On Android the ID now includes
+  everything offered as a microphone. **Calibrations made on Android before this have to be made again.**
+- The Full test was stopped before its rounds, so whether a take can be shifted by the engine's stall is still not confirmed on a phone.
