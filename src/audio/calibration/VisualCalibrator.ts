@@ -1,4 +1,5 @@
-import { openMicrophone, type AudioSetup } from '../../../packages/audio-latency/src/setup'
+import type { AudioSetup } from '../../../packages/audio-latency/src/setup'
+import { openSteadyMicrophone, type SteadyMic } from '../../../packages/audio-latency/src/steady-mic'
 
 export interface ClickSchedule {
   /** AudioContext time when each click was scheduled to play */
@@ -27,8 +28,7 @@ export interface CalibrationCapture {
 export class VisualCalibrator {
   private ctx: AudioContext
   private workletNode: AudioWorkletNode | null = null
-  private source: MediaStreamAudioSourceNode | null = null
-  private stream: MediaStream | null = null
+  private mic: SteadyMic | null = null
 
   /** What is being calibrated. Set by init(). */
   setup: AudioSetup | null = null
@@ -39,10 +39,6 @@ export class VisualCalibrator {
 
   /** `processing`: as the app records, or the result belongs to another setup. */
   async init(processing: boolean): Promise<void> {
-    const { stream, setup } = await openMicrophone({ processing, sampleRate: this.ctx.sampleRate })
-    this.stream = stream
-    this.setup = setup
-
     try {
       await this.ctx.audioWorklet.addModule('/worklets/calibration.worklet.js')
     } catch (err: unknown) {
@@ -56,9 +52,12 @@ export class VisualCalibrator {
       channelCount: 1,
     })
 
-    this.source = this.ctx.createMediaStreamSource(this.stream)
-    this.source.connect(this.workletNode)
-    this.workletNode.connect(this.ctx.destination)
+    const node = this.workletNode
+    node.connect(this.ctx.destination)
+    // Opened exactly as for recording, or the delay measured here would be another one.
+    this.mic = await openSteadyMicrophone(this.ctx, { processing }, (source) => source.connect(node))
+    if (this.workletNode !== node) { this.mic.close(); throw new Error('Calibration was closed') }
+    this.setup = this.mic.setup
   }
 
   /**
@@ -146,13 +145,7 @@ export class VisualCalibrator {
       try { this.workletNode.port.close(); this.workletNode.disconnect() } catch { /* ignore */ }
       this.workletNode = null
     }
-    if (this.source) {
-      try { this.source.disconnect() } catch { /* ignore */ }
-      this.source = null
-    }
-    if (this.stream) {
-      this.stream.getTracks().forEach(t => t.stop())
-      this.stream = null
-    }
+    this.mic?.close()
+    this.mic = null
   }
 }

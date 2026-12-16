@@ -142,6 +142,8 @@ interface AppState {
   isReady: boolean;
   /** Short message after a recording that left no clip. */
   recordingNotice: string | null;
+  /** Record was pressed and the microphone is not ready yet. */
+  micPreparing: boolean;
   deviceChangeNotif: { setupKey: string; name: string; timestamp: number } | null;
 
   // Responsive Layout State
@@ -196,6 +198,7 @@ interface AppState {
   setWaveformQuality: (quality: 'low' | 'medium' | 'high') => void;
   setIsReady: (isReady: boolean) => void;
   setRecordingNotice: (notice: string | null) => void;
+  setMicPreparing: (preparing: boolean) => void;
   setDeviceChangeNotif: (notif: { setupKey: string; name: string; timestamp: number } | null) => void;
   setResponsiveLayout: (layout: { trackHeight: number, metronomeHeight: number, sidebarWidth: number }) => void;
   setSampleRate: (rate: number) => void;
@@ -296,6 +299,7 @@ const defaultSettings = {
   baseLatencyMs: 0,
   deviceLatencyCache: {},
   recordingNotice: null,
+  micPreparing: false,
   deviceChangeNotif: null,
   // Configurable button sizes (CSS pixels)
   smallBtnSize: 36,
@@ -471,6 +475,7 @@ export const useStore = create<AppState>()(
         setWaveformQuality: (quality) => set({ waveformQuality: quality }),
         setIsReady: (isReady) => set({ isReady }),
         setRecordingNotice: (notice) => set({ recordingNotice: notice }),
+        setMicPreparing: (preparing) => set({ micPreparing: preparing }),
         setDeviceChangeNotif: (notif) => set({ deviceChangeNotif: notif }),
         setResponsiveLayout: (layout) => set(layout),
         setToolbarProposal: (toolbarProposal) => set({ toolbarProposal }),

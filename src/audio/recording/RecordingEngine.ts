@@ -10,7 +10,8 @@ import { calculatePeaksAsync } from '../processing/audioUtils';
 import { clipStart, punchInWhilePlaying, type TimelineBase } from '../time/timeline';
 import { perfLogger } from '../../utils/PerformanceLogger';
 import type { DeviceLatencyProfile } from '../../store/useStore';
-import { currentSetup, openMicrophone, type AudioSetup } from '../../../packages/audio-latency/src/setup';
+import { currentSetup } from '../../../packages/audio-latency/src/setup';
+import { openSteadyMicrophone, type SteadyMic } from '../../../packages/audio-latency/src/steady-mic';
 import { latencyCompensation } from './latencyComp';
 
 export interface RecordingConfig {
@@ -41,6 +42,8 @@ export interface RecordingCallbacks {
   onStartPlayback: (startAt: number) => void;
   /** The running transport's base in UserTime, or null when it is not playing. */
   getPlaybackBase: () => TimelineBase | null;
+  /** Record was pressed and the microphone is not ready yet, or now is. */
+  onPreparing: (preparing: boolean) => void;
   /** Recording ended without a clip. */
   onNoTake: (reason: 'before-punch-in' | 'no-audio') => void;
 }
@@ -50,9 +53,10 @@ export class RecordingEngine {
   private callbacks: RecordingCallbacks;
 
   // Recording state
-  private continuousMicStream: MediaStream | null = null;
+  private mic: SteadyMic | null = null;
   private opening: Promise<void> | null = null;
-  private setup: AudioSetup | null = null; // what the open stream records with
+  private starting = false; // between pressing Record and recording
+  private disposed = false;
   private recordingCancelled = false;
   private activeTrackId: string | null = null;
   private punchInUserTime = 0; // User Time where user pressed Record (for clip startPos)
@@ -68,7 +72,6 @@ export class RecordingEngine {
 
   // AudioWorklet recording (shared clock with playback)
   private audioWorkletNode: AudioWorkletNode | null = null;
-  private mediaStreamSource: MediaStreamAudioSourceNode | null = null;
 
   constructor(config: RecordingConfig, callbacks: RecordingCallbacks) {
     this.config = config;
@@ -81,7 +84,7 @@ export class RecordingEngine {
           activeTrackId: this.activeTrackId,
           recordingSessionId: this.recordingSessionId,
           isRecording: this.isRecording(),
-          hasStream: !!this.continuousMicStream,
+          hasStream: !!this.mic,
         }),
         start: (trackId: string) => this.startRecording(trackId),
         stop: () => this.stopRecording(),
@@ -92,48 +95,37 @@ export class RecordingEngine {
     }
   }
 
-  private async openMic(): Promise<void> {
-    const { stream, setup } = await openMicrophone({
-      processing: !this.config.rawRecordingMode,
-      sampleRate: this.config.audioContextRef?.current?.sampleRate,
-    });
-    this.continuousMicStream = stream;
-    this.setup = setup;
-    console.log('RecordingEngine mic:', setup.name, stream.getAudioTracks()[0]?.getSettings());
-  }
-
-  /** The open microphone still works and is still the one the setup would use. */
+  /**
+   * The open microphone still works, is still the one this setup would use, and its
+   * delay has not grown because the audio engine stood still.
+   */
   private async micIsCurrent(): Promise<boolean> {
-    const track = this.continuousMicStream?.getAudioTracks()[0];
-    if (!track || track.readyState === 'ended' || !this.audioWorkletNode) return false;
+    const mic = this.mic;
+    if (!mic || !this.audioWorkletNode || mic.hasStalled() || mic.stream.getAudioTracks()[0]?.readyState === 'ended') return false;
     const now = await currentSetup(!this.config.rawRecordingMode);
-    return !now || now.key === this.setup?.key;
+    return !now || now.key === mic.setup.key;
   }
 
   async initializeForPlayback(): Promise<void> {
     this.cancelStopTimer();
     if (this.opening) return this.opening;
-    if (this.continuousMicStream) return;
+    if (this.mic) return;
     await this.initStream();
   }
 
   stopForPlayback(): void {
     this.cancelStopTimer();
-    if (!this.continuousMicStream) return;
+    if (this.opening) return; // it closes what was there and belongs to whoever asked
+    this.closeMic();
+  }
 
+  private closeMic(): void {
+    this.mic?.close();
+    this.mic = null;
     if (this.audioWorkletNode) {
       this.audioWorkletNode.port.close();
       this.audioWorkletNode.disconnect();
       this.audioWorkletNode = null;
-    }
-    if (this.mediaStreamSource) {
-      this.mediaStreamSource.disconnect();
-      this.mediaStreamSource = null;
-    }
-
-    if (this.continuousMicStream) {
-      this.continuousMicStream.getTracks().forEach(t => t.stop());
-      this.continuousMicStream = null;
     }
   }
 
@@ -160,13 +152,26 @@ export class RecordingEngine {
     return this.audioWorkletNode !== null;
   }
 
-  /** Opens the microphone afresh. Only one opening at a time: Play and Record may both ask. */
+  /**
+   * Opens the microphone afresh. Only one opening at a time: Play and Record may both
+   * ask. Takes a few seconds on Android, where it is opened twice (see steady-mic.ts).
+   */
   async initStream(): Promise<void> {
     this.cancelStopTimer();
     this.opening ??= (async () => {
-      this.stopForPlayback();
-      await this.openMic();
-      await this.initAudioWorklet();
+      this.closeMic();
+      try {
+        await this.initAudioWorklet();
+        const node = this.audioWorkletNode!;
+        const mic = await openSteadyMicrophone(this.config.audioContextRef!.current!, { processing: !this.config.rawRecordingMode }, (source) => source.connect(node));
+        // The engine may have been replaced meanwhile: leave no microphone open.
+        if (this.disposed) { mic.close(); throw new Error('Recording engine was closed'); }
+        this.mic = mic;
+        console.log('RecordingEngine mic:', mic.setup.name, mic.stream.getAudioTracks()[0]?.getSettings());
+      } catch (e) {
+        this.closeMic();
+        throw e;
+      }
     })().finally(() => { this.opening = null; });
     return this.opening;
   }
@@ -204,9 +209,6 @@ export class RecordingEngine {
         console.warn('AudioWorklet: module already registered, reusing existing processor');
       }
 
-      // Create MediaStreamAudioSourceNode to connect mic to AudioContext
-      this.mediaStreamSource = audioContext.createMediaStreamSource(this.continuousMicStream!);
-
       // Create AudioWorkletNode with 1 output (needed to keep it active)
       this.audioWorkletNode = new AudioWorkletNode(audioContext, 'recorder-worklet', {
         numberOfInputs: 1,
@@ -242,9 +244,6 @@ export class RecordingEngine {
         }
       };
 
-      // Connect mic source to AudioWorklet
-      this.mediaStreamSource.connect(this.audioWorkletNode);
-      
       // Connect to destination through silent gain node to keep worklet active
       // Without this, the worklet might not get process() calls
       const silentGain = audioContext.createGain();
@@ -312,7 +311,8 @@ export class RecordingEngine {
     const outputLatencyMs = Math.round((audioContext.outputLatency || 0) * 1000);
     const baseLatencyMs = Math.round((audioContext.baseLatency || 0) * 1000);
 
-    const profile = this.setup ? this.config.deviceLatencyCache?.[this.setup.key] : undefined;
+    const profile = this.mic ? this.config.deviceLatencyCache?.[this.mic.setup.key] : undefined;
+    if (this.mic?.hasStalled()) console.warn('RecordingEngine: the audio engine stood still since the microphone was opened; this take may land late');
     const latencyCompMs = latencyCompensation(profile, outputLatencyMs, baseLatencyMs, this.config.extraLatencyMs || 0);
     // The audio that was actually captured before the punch-in: shorter than
     // requested if the microphone had only just been opened.
@@ -344,7 +344,7 @@ export class RecordingEngine {
       ctxTimeAtStop: ctxTimeNow,
       secondsPerBar,
       secondsPerBeat,
-      setup: this.setup?.name,
+      setup: this.mic?.setup.name,
       hasCache: !!profile,
     });
     perfLogger.log(24, trackId, startPos);
@@ -370,6 +370,8 @@ export class RecordingEngine {
   }
 
   async startRecording(trackId: string): Promise<void> {
+    if (this.starting) return; // pressed again while the microphone is getting ready
+    this.starting = true;
     try {
       // Step 1: Calculate punchInUserTime (User Time)
       const storeState = this.callbacks.getStoreState();
@@ -394,8 +396,10 @@ export class RecordingEngine {
 
       // Ensure stream exists (will call initStream to initialize AudioWorklet)
       // A device may have changed without the browser saying so: check every time.
-      await this.opening;
+      if (this.opening) this.callbacks.onPreparing(true);
+      await this.opening?.catch(() => undefined); // tried again below
       if (!(await this.micIsCurrent())) {
+        this.callbacks.onPreparing(true);
         await this.initStream();
         perfLogger.log(20, this.recordingSessionId, 0);
       } else {
@@ -476,6 +480,9 @@ export class RecordingEngine {
       alert("Could not access microphone.");
       this.callbacks.onSetIsRecording(false);
       perfLogger.log(25, this.recordingSessionId, 0);
+    } finally {
+      this.starting = false;
+      this.callbacks.onPreparing(false);
     }
   }
 
@@ -505,21 +512,8 @@ export class RecordingEngine {
 
   cleanup(): void {
     this.cancelStopTimer();
-    if (this.audioWorkletNode) {
-      this.audioWorkletNode.port.close();
-      this.audioWorkletNode.disconnect();
-      this.audioWorkletNode = null;
-    }
-    if (this.mediaStreamSource) {
-      this.mediaStreamSource.disconnect();
-      this.mediaStreamSource = null;
-    }
-
-    if (this.continuousMicStream) {
-      this.continuousMicStream.getTracks().forEach(t => t.stop());
-      this.continuousMicStream = null;
-    }
-
+    this.disposed = true;
+    this.closeMic();
     this.activeTrackId = null;
   }
 }

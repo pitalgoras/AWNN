@@ -8,6 +8,7 @@ import type { Hints, RestartSource } from './restart-test';
 import { PERIOD } from './coded';
 import { RECORDER_NAME, RECORDER_SOURCE } from './recorder-worklet';
 import { openMicrophone, type AudioSetup } from './setup';
+import { openSteadyMicrophone } from './steady-mic';
 
 export interface MicChoice {
   /** Undefined: let the browser choose. */
@@ -37,6 +38,7 @@ export async function listMics(): Promise<MediaDeviceInfo[]> {
 
 export class Bench implements RestartSource {
   private recordingId = 0;
+  private steady: { close(): void } | null = null;
   private recorder!: AudioWorkletNode;
   private source: MediaStreamAudioSourceNode | null = null;
   private stream: MediaStream | null = null;
@@ -56,6 +58,16 @@ export class Bench implements RestartSource {
     bench.recorder.port.start();
     bench.recorder.connect(bench.ctx.destination); // silent, keeps it running
     return bench;
+  }
+
+  /** Opens the microphone as AWNN does for recording. */
+  async openMicSteadily(choice: MicChoice) {
+    this.closeMic();
+    const mic = await openSteadyMicrophone(this.ctx, { processing: choice.processing, deviceId: choice.deviceId, asDefault: !choice.deviceId }, (source) => source.connect(this.recorder));
+    this.stream = mic.stream;
+    this.source = mic.source;
+    this.setup = mic.setup;
+    this.steady = mic;
   }
 
   async openMic(choice: MicChoice) {
@@ -91,6 +103,8 @@ export class Bench implements RestartSource {
   }
 
   closeMic() {
+    this.steady?.close();
+    this.steady = null;
     this.source?.disconnect();
     this.stream?.getTracks().forEach((t) => t.stop());
     this.source = this.stream = null;

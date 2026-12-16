@@ -186,6 +186,7 @@ const {
           const barLength = (60 / (bpm || 120)) * (timeSignature?.[0] || 4);
           return { ctxTime: mt.startAudioTime, position: mt.startMultitrackTime - barLength, rate: mt.getAudioRate() };
         },
+        onPreparing: (preparing) => useStore.getState().setMicPreparing(preparing),
         onNoTake: (reason) => useStore.getState().setRecordingNotice(reason === 'before-punch-in'
           ? 'Nothing recorded: stopped before the count-in ended.'
           : 'Nothing recorded: no sound came from the microphone.'),

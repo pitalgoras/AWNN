@@ -21,7 +21,7 @@ We wanted to measure it once per set of headphones and store it. Then one phone 
 Each figure is the middle one of three, which mostly agreed within half a millisecond and always within 2.5. So the delay is
 steady while the microphone stays open. Two things stand out. The first opening is always the slow one, by a different amount
 each time. And **after reopening, the delay is nearly the same every time**: within 7 ms per microphone, over several tests
-and after putting the earbuds back in their case.
+after putting the earbuds back in their case, and after restarting the phone.
 
 ## The short version
 
@@ -30,8 +30,8 @@ and after putting the earbuds back in their case.
 2. Connecting Bluetooth, or opening a microphone, can make the system change the sound route. Chromium then closes and reopens
    its output. That is such a stall.
 3. `outputLatency` does not show it. `currentTime` falling behind `performance.now()` does.
-4. If you can, **wait for the route to settle and then create a new `MediaStreamAudioSourceNode`**. You need not reopen the
-   microphone.
+4. **Wait for the route to settle, then close the microphone and open it again.** A new `MediaStreamAudioSourceNode` alone also
+   drops the extra delay, but it can be off by one block.
 
 ## How the queue keeps the delay
 
@@ -85,7 +85,16 @@ in a block it starts. Making several and keeping the fastest helps: with 40 ms b
 
 ## Is that what the phone did?
 
-**Very likely, with one number missing.** For it:
+**Yes.** The last test rebuilt only the connection and left the microphone open:
+
+| Step | Delay |
+|---|---|
+| Microphone opened | 661.5, 661.4, 661.4 ms |
+| Connection rebuilt | 485.5, then 525.5, 525.5 ms |
+| Microphone reopened | 509.4, 509.4, 509.4 ms |
+
+The extra delay went with the old connection. The phone delivers sound in **40 ms blocks**, so the queue can add up to about
+200 ms, enough for everything we saw. And the rebuilt connection moved by exactly one block on its own. The rest fits too:
 
 - The route changed before every one of the slow measurements. In five of six tests it was in the first second after opening the
   microphone: the reported output latency went, for example, 21 → 5 → 274 ms with the phone's microphone and 80 → 11 → 21 ms with
@@ -96,8 +105,8 @@ in a block it starts. Making several and keeping the fastest helps: with 40 ms b
 Not all of it fits neatly. Another test on the same phone opened the earbuds' microphone before anything had played, and gave 465
 and 441 ms, 25 to 50 ms *less* than after reopening. Starting elsewhere in a block explains part of that.
 
-What is missing: the queue can only add about five blocks, so 180 ms needs blocks of 36 ms or more. Chromium asks Android's
-`AudioRecord.getMinBufferSize()` for the size, and that depends on the phone. `track.getSettings().latency` should tell.
+The block's size comes from Android's `AudioRecord.getMinBufferSize()` and depends on the phone. `track.getSettings().latency`
+tells it.
 
 ## Other browsers
 
@@ -164,15 +173,18 @@ The code is in [`packages/audio-latency`](../../packages/audio-latency/README.md
   metronome up to 2.7 ms late.
 - **A headless browser uses your real sound device.** Our "strange" 320 ms test machine was a Bluetooth speaker.
 
-## What we would do
+## What we do
 
-1. Open the microphone once and keep it open. Closing it when idle buys you a new delay.
-2. After opening it, and after every device change, wait until `outputLatency` settles.
-3. Then create a new `MediaStreamAudioSourceNode`. If accuracy matters, make several and keep the fastest.
-4. Watch `performance.now()` against `currentTime`. If the engine stood still, do step 3 again.
-5. Measure through the air for each audio setup, and offer to measure again.
+1. Open the microphone and wait until `outputLatency` has settled, about a second.
+2. Close it and open it again. On Android always; elsewhere only if `currentTime` fell behind `performance.now()`.
+3. Keep comparing the two clocks. If the engine stands still later, repeat step 2 before the next take.
+4. Measure the delay through the air, once per audio setup, with the microphone opened in the same way.
 
-Steps 2 to 4 follow from the code. We have not tried them on phones yet.
+Why reopening gives the same delay each time and a new connection does not, we have not proven. Probably a fresh microphone
+always delivers its first block at about the same point, while a new connection starts anywhere within one.
+
+The code is [`steady-mic.ts`](../../packages/audio-latency/src/steady-mic.ts). On our phone its ingredients gave 508 to 515 ms in
+four tests. The finished version has only run on a computer so far.
 
 ## Run it yourself
 

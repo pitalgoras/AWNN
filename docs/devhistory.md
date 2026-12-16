@@ -1695,7 +1695,36 @@ the earbuds had been in their case. The extra of the first opening (34 to 179 ms
 the first second in every one of them.
 So one calibration per setup looks possible again, **if AWNN gets rid of that first extra**. Reopening does it here; whether
 rebuilding only the connection is enough is not measured yet. The box test gave 465 and 441 ms, below the reopened figures; partly open.
-A sixth full test (phone's microphone as "Speakerphone"): 672 → 508 ms. There the route did not change in the first second but
+A sixth full test (phone's microphone as "Speakerphone"), **after restarting the phone and deleting the cookies**: 672 → 508 ms, so
+the delay after reopening survives a restart of the phone. The setup's ID was the same as before, too. "Speakerphone" heard taps
+this time; before the restart it had not. There the route did not change in the first second but
 later, so waiting once after opening is not enough: AWNN has to notice route changes for as long as the microphone is open.
 
 The Full test and Delay only now have a round after rebuilding the connection, and record the microphone's block.
+
+## AG. The Queue Confirmed on the Phone; AWNN Opens the Microphone Steadily (2026-12-16)
+Seventh full test on the A14 (Skullcandy Dime 3 earbuds, phone's microphone as "Speakerphone"), now with the connection step:
+
+| Step | Delay |
+|---|---|
+| Microphone opened | 661.5, 661.4, 661.4 ms |
+| Connection rebuilt, microphone left open | 485.5, then 525.5, 525.5 ms |
+| Microphone reopened | 509.4, 509.4, 509.4 ms |
+
+- The microphone's block is **40 ms**, as expected from `getMinBufferSize()`: room for up to about 200 ms extra. Rebuilding the connection alone
+  removed the extra, so it was in the queue.
+- A rebuilt connection is not repeatable: it moved by 40 ms, exactly one block, by itself. Reopening has given 508 to 515 ms with
+  the phone's microphones in four tests, one of them after restarting the phone.
+
+### In AWNN
+- `packages/audio-latency/src/steady-mic.ts` opens the microphone, waits until the route has settled, and opens it again: always on
+  Android, elsewhere only if the engine stood still (its clock fell behind the system's). Recording and the visual calibration
+  both use it, so they measure and correct the same delay.
+- It keeps watching. If the engine stands still later, the microphone is opened again before the next take. A stall **during** a
+  take is only logged: the rest of that take lands late.
+- The first take after the microphone was closed starts about 2 s later on Android ("Getting the microphone ready…"), about 1 s elsewhere. Play already
+  opens it, and takes in a row do not wait. It still closes after 15 s without use.
+- Pressing Record again while it gets ready no longer starts a second recording, and a replaced engine leaves no microphone open.
+
+Checked in the built app in Chromium, as Android and as a computer, with an imitated microphone. The Full test has a round
+"Microphone opened as AWNN does it" to confirm it on phones. Not tried on a phone yet.

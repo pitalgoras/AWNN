@@ -9,10 +9,10 @@ import { currentSetup, describeMic, realDefault } from '../src/setup';
 const $ = <T extends HTMLElement = HTMLElement>(id: string) => document.getElementById(id) as T;
 const STORE = 'awnn-device-check';
 /** Goes into every report, and is shown on the page. Raise it when a test changes. */
-const VERSION = 9;
+const VERSION = 10;
 const PER_ROUND = 3;
 /** What was done before each round of delays. */
-const ROUNDS = ['Microphone opened', 'Connection rebuilt, microphone left open', 'Microphone reopened'];
+const ROUNDS = ['Microphone opened', 'Connection rebuilt, microphone left open', 'Microphone reopened', 'Microphone opened as AWNN does it'];
 
 interface Run { delayMs: number | null; spreadMs: number; heard: number; level: number; match: number; claimed: number; atS: number; round: number }
 interface Result {
@@ -198,7 +198,7 @@ async function delayRounds(bench: Bench, signal: AbortSignal, choice: MicChoice,
   for (const [index, name] of ROUNDS.entries()) {
     if (index > 0) {
       show(`${name}…`, 'Keep holding it.');
-      if (index === 1) bench.reconnect(); else await bench.openMic(choice);
+      if (index === 1) bench.reconnect(); else if (index === 2) await bench.openMic(choice); else await bench.openMicSteadily(choice);
       await sleep(1500, signal);
     }
     for (let i = 1; i <= PER_ROUND; i++) await measure(bench, signal, result.runs, index + 1, t0, `Measuring ${index * PER_ROUND + i} of ${ROUNDS.length * PER_ROUND}`);

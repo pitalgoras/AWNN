@@ -32,9 +32,8 @@ It needs 2 to be sure. First real earbuds (Samsung A14): all three sounds agreed
 treat steady hiss as noise; that is what "explore" finds out.
 
 ## Recognising the setup (`src/setup.ts`)
-**"Same setup, same delay" is in doubt:** on a Samsung A14 the delay moved by 130 to 180 ms when the microphone was
-reopened (see Restart test). A setup is the microphone's ID, the output's ID, and whether the browser processes the sound.
-AWNN opens its microphone through this too.
+Same setup, same delay, provided the microphone is opened steadily (see below): otherwise a Samsung A14 added 34 to
+179 ms, different each time. A setup is the microphone's ID, the output's ID, and whether the browser processes the sound.
 
 How unique the IDs are, from Chromium's source (2026-12). Firefox and Safari have not been checked:
 | | ID made from | Unique |
@@ -42,7 +41,8 @@ How unique the IDs are, from Chromium's source (2026-12). Firefox and Safari hav
 | Linux, Windows, Mac | the system's own ID of the device | one per device |
 | Android phones | a fixed number per type; names are "Bluetooth headset", "Speakerphone", … | **one per type** |
 
-- IDs last until the site's data is cleared. Group IDs change with every page load.
+- IDs should last until the site's data is cleared, by the source. On a Samsung A14 the setup's ID even stayed the same after
+  deleting the cookies and restarting the phone. Group IDs change with every page load.
 - "default" is not an ID, so the device behind it is worked out: same group, name in the label, or Chromium's fixed order
   on Android. If the browser does not tell (Linux with several devices), any change in the list counts as another setup,
   and switching the system's default between devices that stay connected goes unnoticed.
@@ -50,6 +50,10 @@ How unique the IDs are, from Chromium's source (2026-12). Firefox and Safari hav
   `describeMic()` puts them in plain words.
 - **Open:** telling two Bluetooth headsets apart on Android. The reported latency is no fingerprint: with the same earbuds
   it was 21 to 285 ms. It follows the route: about 21 with the Bluetooth microphone on, about 278 with the phone's.
+
+## Opening the microphone with a steady delay (`src/steady-mic.ts`)
+`openSteadyMicrophone()` waits for the sound route to settle and opens the microphone again, then keeps watching for stalls
+of the audio engine. AWNN records and calibrates through it. Why: `docs/webaudio-quirks`.
 
 ## Restart test (`src/restart-test.ts`)
 Measures ten times: untouched, after rebuilding only the connection between microphone and audio engine, after reopening
