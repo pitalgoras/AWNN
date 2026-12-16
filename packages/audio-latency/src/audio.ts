@@ -4,7 +4,7 @@
  * AWNN's RecordingEngine uses too, so that what is measured here also holds in the app.
  */
 import { buildDelayProbe, buildSteadySound, buildToneProbe, buildWakeTone, MAX_DELAY_S, measureDelay, tonesHeard, type DelayResult } from './analysis';
-import type { SoundSource } from './box-test';
+import type { Hints, RestartSource } from './restart-test';
 import { PERIOD } from './coded';
 import { RECORDER_NAME, RECORDER_SOURCE } from './recorder-worklet';
 import { openMicrophone, type AudioSetup } from './setup';
@@ -35,7 +35,7 @@ export async function listMics(): Promise<MediaDeviceInfo[]> {
   return all.filter((d) => d.kind === 'audioinput' && d.deviceId && d.deviceId !== 'default' && d.deviceId !== 'communications');
 }
 
-export class Bench implements SoundSource {
+export class Bench implements RestartSource {
   private recordingId = 0;
   private recorder!: AudioWorkletNode;
   private source: MediaStreamAudioSourceNode | null = null;
@@ -63,8 +63,7 @@ export class Bench implements SoundSource {
     const { stream, setup } = await openMicrophone({ processing: choice.processing, sampleRate: this.ctx.sampleRate, deviceId: choice.deviceId, asDefault: !choice.deviceId });
     this.stream = stream;
     this.setup = setup;
-    this.source = this.ctx.createMediaStreamSource(this.stream);
-    this.source.connect(this.recorder);
+    this.reconnect();
     const track = this.stream.getAudioTracks()[0];
     const s = track.getSettings();
     return {
@@ -75,6 +74,20 @@ export class Bench implements SoundSource {
       noiseSuppression: s.noiseSuppression,
       autoGainControl: s.autoGainControl,
     };
+  }
+
+  reconnect() {
+    if (!this.stream) return;
+    this.source?.disconnect();
+    this.source = this.ctx.createMediaStreamSource(this.stream);
+    this.source.connect(this.recorder);
+  }
+
+  hints(): Hints {
+    const track = this.stream?.getAudioTracks()[0] as (MediaStreamTrack & { stats?: { averageLatency?: number; latency?: number } }) | undefined;
+    const ms = (v: unknown, unit = 1) => (typeof v === 'number' && Number.isFinite(v) ? Math.round(v * unit * 10) / 10 : undefined);
+    const settings = track?.getSettings() as (MediaTrackSettings & { latency?: number }) | undefined;
+    return { output: this.claims().output, inputBuffer: ms(settings?.latency, 1000), inputLatency: ms(track?.stats?.averageLatency ?? track?.stats?.latency) };
   }
 
   closeMic() {

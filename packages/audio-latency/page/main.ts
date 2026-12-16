@@ -3,7 +3,7 @@ import { Bench, listMics, sleep, type MicChoice } from '../src/audio';
 import { boxTest, SURE, type BoxResult } from '../src/box-test';
 import { CASES } from '../src/cases';
 import { ALL_BANDS, BANDS } from '../src/coded';
-import { largestChange, RESTART_STEPS, restartTest, type RestartReading, type RestartSource } from '../src/restart-test';
+import { afterConnection, largestChange, RESTART_STEPS, restartTest, type RestartReading, type RestartSource } from '../src/restart-test';
 import { currentSetup, describeMic, realDefault } from '../src/setup';
 
 const $ = <T extends HTMLElement = HTMLElement>(id: string) => document.getElementById(id) as T;
@@ -368,7 +368,7 @@ async function restart(choice: MicChoice) {
   await guided(result, async (signal, bench) => {
     result.contextRate = bench.ctx.sampleRate;
     result.identity = await identity(choice.processing, choice.deviceId);
-    await step('Does the delay survive a restart?', `Place everything as in the box test, and leave it there.\n\nIt measures ${RESTART_STEPS.length} times, reopening the microphone and restarting the audio engine in between. About 2 minutes. Short silences are normal.`, ['Start']);
+    await step('Does the delay survive a restart?', `Place everything as in the box test, and leave it there.\n\nIt measures ${RESTART_STEPS.length} times, rebuilding the connection, reopening the microphone and restarting the audio engine in between. About 2 minutes. Short silences are normal.`, ['Start']);
     await bench.close(); // the test opens its own, one at a time
     result.restarts = [];
     await Promise.race([
@@ -454,9 +454,11 @@ function summary(r: Result): string {
     if (r.kind === 'identify') lines.push(same ? `Same ID as ${same} other result${same > 1 ? 's' : ''} here` : 'No other result here has this ID');
   }
   if (r.restarts) {
-    for (const [i, x] of r.restarts.entries()) lines.push(`  ${RESTART_STEPS[i][1]}: ${x.delayMs === null ? 'not heard' : `${x.delayMs.toFixed(1)} ms`}`);
+    for (const [i, x] of r.restarts.entries()) lines.push(`  ${RESTART_STEPS[i][1]}: ${x.delayMs === null ? 'not heard' : `${x.delayMs.toFixed(1)} ms`} (browser reports: output ${x.hints?.output ?? '?'}, input ${x.hints?.inputLatency ?? '?'}, input buffer ${x.hints?.inputBuffer ?? '?'})`);
     const c = largestChange(r.restarts), ms = (v?: number) => (v === undefined ? 'unknown' : `${v.toFixed(1)} ms`);
-    lines.push(`Largest change: untouched ${ms(c.nothing)}, microphone reopened ${ms(c.microphone)}, engine restarted ${ms(c.engine)}`);
+    lines.push(`Largest change: untouched ${ms(c.nothing)}, connection rebuilt ${ms(c.connection)}, microphone reopened ${ms(c.microphone)}, engine restarted ${ms(c.engine)}`);
+    const fresh = afterConnection(r.restarts);
+    if (fresh) lines.push(`Every time the connection was rebuilt: ${fresh.lowest.toFixed(1)} to ${fresh.highest.toFixed(1)} ms`);
   }
   if (r.figure) lines.push(`Browser reports, while recording: output ${r.figure.middle} ms (${r.figure.low} to ${r.figure.high})`);
   if (r.mic) lines.push(`Asked for: ${r.mic}, echo cancellation ${r.processing ? 'on' : 'off'}`);
@@ -516,7 +518,7 @@ function keepNote() {
   field('note').value = '';
 }
 
-const report = () => ({ page: 'device-check', version: 6, sentAt: new Date().toISOString(), userAgent: navigator.userAgent, results: saved.results });
+const report = () => ({ page: 'device-check', version: 7, sentAt: new Date().toISOString(), userAgent: navigator.userAgent, results: saved.results });
 
 $('copy').onclick = async () => {
   keepNote();

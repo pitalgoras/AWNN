@@ -52,8 +52,9 @@ How unique the IDs are, from Chromium's source (2026-12). Firefox and Safari hav
   it was 21 to 285 ms. It follows the route: about 21 with the Bluetooth microphone on, about 278 with the phone's.
 
 ## Restart test (`src/restart-test.ts`)
-Measures ten times: untouched, after reopening the microphone, after restarting the audio engine. It shows which of
-these moves the delay.
+Measures ten times: untouched, after rebuilding only the connection between microphone and audio engine, after reopening
+the microphone, after restarting the audio engine. It shows which of these moves the delay, and whether a rebuilt
+connection always gives the same one. Suspect and sources: AWNN's `docs/devhistory.md` §AF.
 
 ## Other tests (`src/analysis.ts`)
 Six chirps for a quick delay, which microphone hears taps, and how high the sound reaches.

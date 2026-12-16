@@ -5,7 +5,7 @@
 import { buildDelayProbe, buildToneProbe, describeReach, measureDelay, micFromTaps, tonesHeard, TONES_HZ } from './analysis';
 import { boxTest, type SoundSource } from './box-test';
 import { KINDS, PERIOD, type Kind } from './coded';
-import { largestChange } from './restart-test';
+import { afterConnection, largestChange, type RestartKind } from './restart-test';
 
 export interface Case { name: string; run: () => void | Promise<void> }
 
@@ -104,8 +104,10 @@ export const CASES: Case[] = [
   {
     name: 'restart test: says which step moved the delay',
     run: () => {
-      const r = (after: 'engine' | 'microphone' | 'nothing', delayMs: number | null) => ({ after, delayMs, confidence: 9, claimed: 0 });
+      const r = (after: RestartKind, delayMs: number | null) => ({ after, delayMs, confidence: 9, hints: { output: 0 } });
       same(largestChange([r('engine', 611), r('nothing', 611), r('microphone', 484), r('microphone', 486), r('engine', null), r('microphone', 500)]), { nothing: 0, microphone: 127 });
+      same(afterConnection([r('engine', 611), r('connection', 465), r('microphone', 484), r('connection', 466)]), { lowest: 465, highest: 466 });
+      same(afterConnection([r('engine', 611), r('connection', 465)]), null);
     },
   },
   {

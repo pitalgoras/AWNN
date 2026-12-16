@@ -1643,3 +1643,27 @@ The box test of the day before, with the browser's default (the earbuds' microph
   values of the reported latency: two routes, not an error.
 - Chrome lists one Bluetooth microphone, mono. That one earbud hears and the other does not fits one active microphone.
 - The figure in the self-check jumped (21, 226, 21, 17) because it was read before capture ran. It is now read only while recording.
+
+### Why it may change, per platform (research, 2026-12-16)
+Nobody describes exactly this symptom, but every engine keeps a queue between the microphone and Web Audio whose length
+depends on what happened since it was opened. From the current source code:
+
+| Engine | Behaviour |
+|---|---|
+| Chromium (Chrome, Edge, Android) | `webaudio_media_stream_audio_sink.cc`: room for 6 reads. **When full, new sound is dropped and the queue stays full**, so a stall leaves a lasting delay |
+| Firefox | `AudioDriftCorrection.cpp`: starts at 50 ms or more and **doubles its target after running dry** |
+| Safari, iOS | `WebAudioSourceProviderCocoa.mm`: after running dry it waits for a margin before going on |
+
+The Web Audio specification allows these delays. Others report the same kind of thing: a web voice app whose audio runs
+behind "by a different amount after every join" (wattroom PR 4466), and AirPods falling from about 215 to 155 ms within
+20 to 30 minutes on iOS (Apple forum 679274), which no restart would cure.
+
+On the A14 this fits: in the first second after the first opening the output route changed (reported latency 21 → 5 → 274 ms,
+and 80 → 11 → 21), which stalls the engine while the microphone goes on. **Not proven.** Open question: whether the queue can
+hold 130–180 ms there.
+
+**Can reported figures replace measuring again?** Not the output latency: with the phone's microphone it stayed at 269–286 ms
+while the delay fell by 178 ms. `MediaStreamTrack.stats` (Chrome) gives an input latency, but it is taken before that queue.
+Nothing found reports the queue itself. Better, if the suspect is right: rebuild only the connection
+(`createMediaStreamSource` again, microphone left open) once the route has settled, so the queue always starts empty.
+The Restart test now includes that step and records the figures next to each delay.
