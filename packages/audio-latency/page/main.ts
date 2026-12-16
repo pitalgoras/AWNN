@@ -3,7 +3,8 @@ import { Bench, listMics, sleep, type MicChoice } from '../src/audio';
 import { boxTest, SURE, type BoxResult } from '../src/box-test';
 import { CASES } from '../src/cases';
 import { ALL_BANDS, BANDS } from '../src/coded';
-import { currentSetup } from '../src/setup';
+import { largestChange, RESTART_STEPS, restartTest, type RestartReading, type RestartSource } from '../src/restart-test';
+import { currentSetup, describeMic, realDefault } from '../src/setup';
 
 const $ = <T extends HTMLElement = HTMLElement>(id: string) => document.getElementById(id) as T;
 const STORE = 'awnn-device-check';
@@ -11,14 +12,14 @@ const PER_ROUND = 3;
 
 interface Run { delayMs: number | null; spreadMs: number; heard: number; level: number; match: number; claimed: number; atS: number; round: number }
 interface Result {
-  kind: 'self-check' | 'identify' | 'box' | 'full' | 'delay' | 'stability';
+  kind: 'self-check' | 'identify' | 'restart' | 'box' | 'full' | 'delay' | 'stability';
   at: string;
   output: string;
   setup: string;
   when: string;
   /** What AWNN would file a calibration under. `id` is a short form of the key, to compare results. */
   identity?: { id: string; name: string; typeOnly: boolean };
-  /** Reported output latency with the microphone closed, once settled: middle, lowest, highest. */
+  /** Reported output latency once capture has run for a while: middle, lowest, highest. A hint, never a result. */
   figure?: { middle: number; low: number; high: number; all: number[] };
   mic?: string;
   processing?: boolean;
@@ -41,6 +42,7 @@ interface Result {
   heldAgainst?: string;
   runs?: Run[];
   box?: BoxResult;
+  restarts?: RestartReading[];
   tones?: number[];
   checks?: { name: string; ok: boolean; detail: string }[];
   stoppedBy?: string;
@@ -117,7 +119,7 @@ async function guided(result: Result, body: (signal: AbortSignal, bench: Bench) 
     await lock?.release().catch(() => undefined);
     $<HTMLDialogElement>('step').close();
     busy = false;
-    if (result.stoppedBy !== 'stopped' || result.box || result.figure || result.runs?.length || result.misses?.length || result.soundWithMic) { saved.results.unshift(result); save(); }
+    if (result.stoppedBy !== 'stopped' || result.box || result.restarts?.length || result.figure || result.runs?.length || result.misses?.length || result.soundWithMic) { saved.results.unshift(result); save(); }
     showResults();
     if (result.stoppedBy !== 'stopped') $('results').scrollIntoView({ behavior: 'smooth' });
   }
@@ -319,14 +321,16 @@ async function identify() {
   }
   $('identify-note').textContent = '';
   await guided(result, async (signal, bench) => {
-    show('Identifying this setup', 'Silent, about 12 seconds. The microphone stays closed.');
+    show('Identifying this setup', 'Silent, about 12 seconds. The microphone is on, but nothing is kept.');
     result.contextRate = bench.ctx.sampleRate;
+    // As in the first calibration page: the figure only means something once capture runs.
+    result.claims = bench.claims();
+    result.settings = await bench.openMic({ label: '', processing: false });
     const all: number[] = [];
     await bench.idle(12, signal, () => all.push(bench.claims().output));
     const settled = all.slice(-24).sort((a, b) => a - b);
     result.figure = { middle: settled[settled.length >> 1], low: settled[0], high: settled[settled.length - 1], all };
-    result.claims = bench.claims();
-    result.identity = await identity(false);
+    result.identity = await identity(false, bench.setup?.micId);
     result.offered = (await navigator.mediaDevices.enumerateDevices()).filter((d) => d.kind !== 'videoinput').map((d) => `${d.kind === 'audioinput' ? 'mic' : 'out'}: ${d.label}`);
   });
 }
@@ -338,7 +342,7 @@ async function box(choice: MicChoice) {
     result.claims = bench.claims();
     result.settings = await bench.openMic(choice);
     traceClaims(bench, signal, result);
-    await step(onHead() ? 'Put them together in a small box' : 'Put the device where it can hear its sound', `${onHead() ? 'Both earbuds, touching, in any small box or cup with something soft around it. Not in their charging case: that turns them off.\n\n' : ''}Turn the media volume up. You can press Start first and close the box afterwards: moving things is fine, it listens for a pattern, not for loudness.\n\nIt takes 1 to 2 minutes.`, ['Start']);
+    await step(onHead() ? 'Put them together in a small box' : 'Put the device where it can hear its sound', `${onHead() ? 'Both earbuds, touching, in any small box or cup with something soft around it. Not in their charging case: that turns them off.\n\n' : ''}Usually only one of the two has its microphone on, so one hears the other but not the reverse. Side by side it does not matter which.\n\nTurn the media volume up. You can press Start first and close the box afterwards: moving things is fine, it listens for a pattern, not for loudness.\n\nIt takes 1 to 2 minutes.`, ['Start']);
     $('meter').className = '';
     const r = await Promise.race([
       boxTest(bench, volume(), signal, (p) => {
@@ -356,6 +360,24 @@ async function box(choice: MicChoice) {
     result.box = r;
     result.identity = await identity(choice.processing, bench.setup?.micId);
     result.claimsWithMic = bench.claims();
+  });
+}
+
+async function restart(choice: MicChoice) {
+  const result: Result = { ...begin('restart'), ...describeChoice(choice) };
+  await guided(result, async (signal, bench) => {
+    result.contextRate = bench.ctx.sampleRate;
+    result.identity = await identity(choice.processing, choice.deviceId);
+    await step('Does the delay survive a restart?', `Place everything as in the box test, and leave it there.\n\nIt measures ${RESTART_STEPS.length} times, reopening the microphone and restarting the audio engine in between. About 2 minutes. Short silences are normal.`, ['Start']);
+    await bench.close(); // the test opens its own, one at a time
+    result.restarts = [];
+    await Promise.race([
+      restartTest(() => Bench.open(), (b: RestartSource) => (b as Bench).openMic(choice), volume(), signal, (ms) => sleep(ms, signal), (i, done) => {
+        const last = done[done.length - 1];
+        show(`${i + 1} of ${RESTART_STEPS.length}: ${RESTART_STEPS[i][1]}`, last ? `Last: ${last.delayMs === null ? 'not heard' : `${last.delayMs.toFixed(1)} ms`}` : 'Listening for the pattern…');
+      }, result.restarts),
+      new Promise<never>((_, reject) => signal.addEventListener('abort', () => reject(new Error('stopped')), { once: true })),
+    ]);
   });
 }
 
@@ -397,11 +419,6 @@ async function selfCheck() {
         if (Math.abs(ms) > 60) throw new Error(`${ms.toFixed(0)} ms apart after 5 s`);
         return `${ms.toFixed(0)} ms apart after 5 s`;
       });
-      result.claims = b.claims();
-      await check('browser reports an output latency', () => {
-        if (!result.claims!.output) throw new Error('it reports none, so AWNN has to guess');
-        return `${result.claims!.output} ms`;
-      });
     }
     await check('browser can list microphones', () => { if (!navigator.mediaDevices?.enumerateDevices) throw new Error('not available (needs https)'); });
     for (const c of CASES) await check(c.name, c.run);
@@ -423,7 +440,7 @@ function micUsed(r: Result): ReturnType<typeof micFromTaps> {
 
 function summary(r: Result): string {
   const lines: string[] = [];
-  const names = { 'self-check': 'Self-check', identify: 'Identify', box: 'Box test', full: 'Full test', delay: 'Delay only', stability: 'Stability' };
+  const names = { 'self-check': 'Self-check', identify: 'Identify', restart: 'Restart test', box: 'Box test', full: 'Full test', delay: 'Delay only', stability: 'Stability' };
   lines.push(`${names[r.kind]} · ${new Date(r.at).toLocaleString()} · ${r.when}`);
   lines.push([r.output, r.setup].filter(Boolean).join(', '));
   if (r.checks) {
@@ -436,7 +453,12 @@ function summary(r: Result): string {
     lines.push(`Setup: ${r.identity.name}, ID ${r.identity.id}${r.identity.typeOnly ? ' (the type of device only)' : ''}`);
     if (r.kind === 'identify') lines.push(same ? `Same ID as ${same} other result${same > 1 ? 's' : ''} here` : 'No other result here has this ID');
   }
-  if (r.figure) lines.push(`Browser says, microphone closed: ${r.figure.middle} ms (${r.figure.low} to ${r.figure.high})`);
+  if (r.restarts) {
+    for (const [i, x] of r.restarts.entries()) lines.push(`  ${RESTART_STEPS[i][1]}: ${x.delayMs === null ? 'not heard' : `${x.delayMs.toFixed(1)} ms`}`);
+    const c = largestChange(r.restarts), ms = (v?: number) => (v === undefined ? 'unknown' : `${v.toFixed(1)} ms`);
+    lines.push(`Largest change: untouched ${ms(c.nothing)}, microphone reopened ${ms(c.microphone)}, engine restarted ${ms(c.engine)}`);
+  }
+  if (r.figure) lines.push(`Browser reports, while recording: output ${r.figure.middle} ms (${r.figure.low} to ${r.figure.high})`);
   if (r.mic) lines.push(`Asked for: ${r.mic}, echo cancellation ${r.processing ? 'on' : 'off'}`);
   if (r.offered) lines.push(`Browser offers: ${r.offered.join(', ')}`);
   if (r.settings) lines.push(`Got: ${r.settings.label || 'no name'}, ${r.settings.sampleRate ?? '?'} Hz, echo cancellation ${r.settings.echoCancellation === undefined ? 'unknown' : r.settings.echoCancellation ? 'on' : 'off'}`);
@@ -494,7 +516,7 @@ function keepNote() {
   field('note').value = '';
 }
 
-const report = () => ({ page: 'device-check', version: 5, sentAt: new Date().toISOString(), userAgent: navigator.userAgent, results: saved.results });
+const report = () => ({ page: 'device-check', version: 6, sentAt: new Date().toISOString(), userAgent: navigator.userAgent, results: saved.results });
 
 $('copy').onclick = async () => {
   keepNote();
@@ -528,11 +550,24 @@ $('clear').onclick = () => {
 
 let mics: MediaDeviceInfo[] | null = null;
 
+/** Names and explanations for the list. The browser's own name stays visible in the explanation. */
+function micNames(): Map<string | undefined, { name: string; detail: string }> {
+  const names = new Map<string | undefined, { name: string; detail: string }>();
+  const all = mics ?? [];
+  const inUse = realDefault(all, 'audioinput');
+  names.set(undefined, inUse
+    ? { name: "The browser's default", detail: `Here that should be: ${describeMic(inUse, all).name}.` }
+    : { name: "The browser's default", detail: 'This browser does not tell which of the microphones below that is.' });
+  for (const m of all) names.set(m.deviceId, describeMic(m, all));
+  return names;
+}
+
 function micChoices(): MicChoice[] {
+  const names = micNames();
   const modes = field('processed').checked ? [false, true] : [false];
   return modes.flatMap((processing): MicChoice[] => [
-    { label: 'Chosen by the browser', processing },
-    ...(mics ?? []).map((m, i) => ({ deviceId: m.deviceId, label: m.label || `Microphone ${i + 1}`, processing })),
+    { label: names.get(undefined)!.name, processing },
+    ...(mics ?? []).map((m) => ({ deviceId: m.deviceId, label: names.get(m.deviceId)!.name, processing })),
   ]);
 }
 
@@ -566,7 +601,7 @@ function showMics() {
     const name = document.createElement('b');
     name.textContent = choice.label;
     const mode = document.createElement('p');
-    mode.textContent = `Echo cancellation ${choice.processing ? 'on' : 'off'}`;
+    mode.textContent = `${micNames().get(choice.deviceId)?.detail ?? ''} Echo cancellation ${choice.processing ? 'on' : 'off'}.`.trim();
     const row = document.createElement('div');
     row.className = 'row';
     const add = (text: string, run: (c: MicChoice) => Promise<void>, plain: boolean) => {
@@ -578,8 +613,9 @@ function showMics() {
     };
     add('Box test', box, false);
     add('Full test', testInTurn, true);
-    add('Delay only', delayOnly, true);
+    add('Restart test', restart, true);
     add('Stability', stability, true);
+    add('Delay only', delayOnly, true);
     div.append(name, mode, row);
     return div;
   }));

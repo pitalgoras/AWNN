@@ -5,6 +5,7 @@
 import { buildDelayProbe, buildToneProbe, describeReach, measureDelay, micFromTaps, tonesHeard, TONES_HZ } from './analysis';
 import { boxTest, type SoundSource } from './box-test';
 import { KINDS, PERIOD, type Kind } from './coded';
+import { largestChange } from './restart-test';
 
 export interface Case { name: string; run: () => void | Promise<void> }
 
@@ -98,6 +99,13 @@ export const CASES: Case[] = [
       const probe = buildDelayProbe(SR, 0.3);
       probe.fill(0, Math.round(SR * 2.3)); // after the second chirp
       same(measureDelay(record(probe, 150, 0.1, 0.003), SR).ok, false);
+    },
+  },
+  {
+    name: 'restart test: says which step moved the delay',
+    run: () => {
+      const r = (after: 'engine' | 'microphone' | 'nothing', delayMs: number | null) => ({ after, delayMs, confidence: 9, claimed: 0 });
+      same(largestChange([r('engine', 611), r('nothing', 611), r('microphone', 484), r('microphone', 486), r('engine', null), r('microphone', 500)]), { nothing: 0, microphone: 127 });
     },
   },
   {

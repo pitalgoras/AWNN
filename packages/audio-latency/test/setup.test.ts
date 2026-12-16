@@ -1,5 +1,5 @@
 import { afterEach, describe, expect, it, vi } from 'vitest';
-import { identifySetup, openMicrophone, realDefault, type DeviceLike } from '../src/setup';
+import { describeMic, identifySetup, openMicrophone, realDefault, type DeviceLike } from '../src/setup';
 
 const dev = (kind: string, label: string, deviceId: string, groupId = ''): DeviceLike => ({ kind: `audio${kind}`, label, deviceId, groupId });
 
@@ -52,9 +52,24 @@ describe('identifySetup', () => {
     expect(key([...two, dev('output', 'Monitor', 'hdmi', 'g9')])).not.toBe(key(two));
   });
   it('names the setup and says when the ID is only a type', () => {
-    expect(identifySetup(a14, false)).toMatchObject({ name: 'Bluetooth headset', typeOnly: true });
+    expect(identifySetup(a14, false)).toMatchObject({ name: 'Bluetooth microphone: earbuds, headset or other', typeOnly: true });
     expect(identifySetup(linux, false)).toMatchObject({ name: 'Built-in Audio Analogue Stereo', typeOnly: false });
     expect(identifySetup(windows('USB mic', 'Earbuds'), false).name).toBe('USB mic + Earbuds');
+  });
+});
+
+describe('describeMic', () => {
+  const name = (label: string, list: DeviceLike[]) => describeMic(list.find((d) => d.label === label)!, list);
+  it('explains Android\'s names, which describe a call and not a microphone', () => {
+    expect(name('Headset earpiece', a14).name).toMatch(/^Phone's own microphone/);
+    expect(name('Speakerphone', a14).name).toMatch(/^Phone's own microphone/);
+    expect(name('Headset earpiece', a14).name).not.toBe(name('Speakerphone', a14).name);
+    expect(name('Bluetooth headset', a14).name).toMatch(/earbuds, headset or other/);
+    expect(name('Bluetooth headset', a14).detail).toContain('"Bluetooth headset"');
+  });
+  it('leaves real device names alone', () => {
+    expect(name('USB mic', windows('USB mic', 'Earbuds'))).toEqual({ name: 'USB mic', detail: '' });
+    expect(describeMic(dev('input', 'Bluetooth headset', 'x'), [dev('input', 'Bluetooth headset', 'x'), dev('input', 'Laptop mic', 'y')]).name).toBe('Bluetooth headset');
   });
 });
 

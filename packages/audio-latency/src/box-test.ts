@@ -14,6 +14,22 @@ export interface SoundSource {
   repeat(code: Float32Array, volume: number, signal: AbortSignal, onPeriod: (period: Float32Array) => Promise<boolean>): Promise<void>;
 }
 
+/** One delay with steady hiss, for comparing several in a row. Null if not found within about 20 s. */
+export async function quickDelay(source: SoundSource, volume: number, signal: AbortSignal): Promise<Finding | null> {
+  const code = buildCode('steady hiss', 1 + Math.floor(Math.random() * 1e6), source.sampleRate);
+  const detector = new Detector(code, source.sampleRate);
+  let n = -1, found: Finding = { delayMs: 0, confidence: 0 }, sure = false;
+  await source.repeat(code, volume, signal, async (period) => {
+    if (++n === 0) return false;
+    detector.add(period);
+    const now = detector.find();
+    sure = now.confidence >= SURE && found.confidence >= SURE && Math.abs(now.delayMs - found.delayMs) <= AGREE_MS;
+    found = now;
+    return sure || n >= 6;
+  });
+  return sure ? found : null;
+}
+
 export interface Explored extends Finding { kind: Kind; bands: number[] }
 
 export interface BoxResult {

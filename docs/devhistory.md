@@ -1623,3 +1623,23 @@ added echoes of earlier clips and a delay that changed with the sound device. Cl
 Unit tests (`setup.test.ts`, `latencyComp.test.ts`) and the built app in Chromium with the A14's device list imitated: 465 ms
 for the calibrated earbuds on every take, never for the phone's own microphone, also when the browser announced no change.
 Not tried on a phone yet.
+
+## AF. The Delay Changes When the Microphone Is Reopened (2026-12-16)
+Second session on the Samsung A14 with Bluetooth earbuds, full test, microphone reopened between the rounds:
+
+| Microphone (Chrome's name) | First opening | After reopening | Reported output latency | Highest tone |
+|---|---|---|---|---|
+| Phone's own ("Headset earpiece") | 688.5, 688.3, 688.1 ms | 509.7, 509.7, 509.7 ms | about 278 ms | 13 kHz |
+| Earbuds' ("Bluetooth headset") | 611.5, 611.5, 611.4 ms | 483.6, 486.0, 486.0 ms | about 21 ms | 6.5 kHz |
+
+The box test of the day before, with the browser's default (the earbuds' microphone): 465.1 ms.
+
+- **Steady while the microphone stays open, 130 to 180 ms different after reopening.** The decision in §AE (same setup, same
+  delay) does not hold here. AWNN closes the microphone after 15 s without use, so the delay could change between takes. Cause unknown; the new
+  Restart test separates the microphone from the audio engine.
+- **The phone's own microphone works** through "Headset earpiece": it heard taps on the phone (0.38, quiet 0.02) and the
+  earbud held against it. "Speakerphone" did not hear taps. The sound in the earbuds stayed the same, with the full range.
+- **With the earbuds' microphone the sound changes** and tones stop at 6.5 kHz, as in a call. This also explains the two
+  values of the reported latency: two routes, not an error.
+- Chrome lists one Bluetooth microphone, mono. That one earbud hears and the other does not fits one active microphone.
+- The figure in the self-check jumped (21, 226, 21, 17) because it was read before capture ran. It is now read only while recording.

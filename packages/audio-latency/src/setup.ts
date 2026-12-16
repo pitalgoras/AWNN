@@ -25,6 +25,29 @@ export interface AudioSetup {
 const ANDROID_DEFAULT_ORDER = ['Wired headset', 'USB audio', 'Bluetooth headset', 'Speakerphone'];
 const ANDROID_NAMES = [...ANDROID_DEFAULT_ORDER, 'Headset earpiece'];
 
+/**
+ * What those names mean. They describe a way of routing the sound, not a microphone:
+ * "Headset earpiece" has nothing to do with a headset (on a Samsung A14 it is the
+ * phone's own microphone, with the sound still in the Bluetooth earbuds).
+ */
+const ANDROID_MEANING: Record<string, { name: string; detail: string }> = {
+  'Headset earpiece': { name: "Phone's own microphone (as in a call held to the ear)", detail: 'Usually the one at the bottom edge.' },
+  Speakerphone: { name: "Phone's own microphone (as in a hands-free call)", detail: 'May be another of the phone\'s microphones than in the call position.' },
+  'Bluetooth headset': { name: 'Bluetooth microphone: earbuds, headset or other', detail: 'Chrome does not say which kind or model. Earbuds normally have one microphone on at a time, in one of the two.' },
+  'Wired headset': { name: 'Wired headphones or headset', detail: 'If they have no microphone, Android uses one of the phone\'s.' },
+  'USB audio': { name: 'USB device: interface, headset or microphone', detail: 'Chrome does not say which.' },
+};
+
+/** A microphone in words people can use. Says what is known, and the options where it is not. */
+export function describeMic(mic: DeviceLike, all: DeviceLike[]): { name: string; detail: string } {
+  const real = all.filter((d) => d.kind === 'audioinput' && !isPlaceholder(d.deviceId));
+  if (isAndroidList(real) && ANDROID_MEANING[mic.label]) {
+    const m = ANDROID_MEANING[mic.label];
+    return { name: m.name, detail: `${m.detail} Chrome calls it "${mic.label}".` };
+  }
+  return { name: mic.label || 'Unnamed microphone', detail: '' };
+}
+
 const isPlaceholder = (id: string) => id === '' || id === 'default' || id === 'communications';
 const isAndroidList = (real: DeviceLike[]) => real.length > 0 && real.every((d) => ANDROID_NAMES.includes(d.label));
 
@@ -50,7 +73,7 @@ export function identifySetup(devices: DeviceLike[], processing: boolean, opened
   const output = realDefault(devices, 'audiooutput');
   // Where the browser does not tell which one is in use, any change in the list counts as another setup.
   const all = (list: DeviceLike[]) => `any of ${list.map((d) => d.deviceId).sort().join(',')}`;
-  const names = [mic?.label || 'Microphone', output?.label].filter((n, i, a): n is string => !!n && a.indexOf(n) === i);
+  const names = [mic ? describeMic(mic, devices).name : 'Microphone', output?.label].filter((n, i, a): n is string => !!n && a.indexOf(n) === i);
   return {
     key: [mic?.deviceId ?? all(inputs), output?.deviceId ?? (outputs.length ? all(outputs) : 'with microphone'), processing ? 'processed' : 'raw'].join('|'),
     name: names.join(' + '),

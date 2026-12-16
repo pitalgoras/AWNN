@@ -32,7 +32,8 @@ It needs 2 to be sure. First real earbuds (Samsung A14): all three sounds agreed
 treat steady hiss as noise; that is what "explore" finds out.
 
 ## Recognising the setup (`src/setup.ts`)
-Same setup, same delay. A setup is the microphone's ID, the output's ID, and whether the browser processes the sound.
+**"Same setup, same delay" is in doubt:** on a Samsung A14 the delay moved by 130 to 180 ms when the microphone was
+reopened (see Restart test). A setup is the microphone's ID, the output's ID, and whether the browser processes the sound.
 AWNN opens its microphone through this too.
 
 How unique the IDs are, from Chromium's source (2026-12). Firefox and Safari have not been checked:
@@ -45,8 +46,14 @@ How unique the IDs are, from Chromium's source (2026-12). Firefox and Safari hav
 - "default" is not an ID, so the device behind it is worked out: same group, name in the label, or Chromium's fixed order
   on Android. If the browser does not tell (Linux with several devices), any change in the list counts as another setup,
   and switching the system's default between devices that stay connected goes unnoticed.
-- **Open:** telling two Bluetooth headsets apart on Android. "Identify this setup" on the page collects the latency the
-  browser reports with the microphone closed, to see whether it can serve as a fingerprint (never as the delay).
+- Android's names describe a way of routing a call, not a microphone: "Headset earpiece" is the phone's own microphone.
+  `describeMic()` puts them in plain words.
+- **Open:** telling two Bluetooth headsets apart on Android. The reported latency is no fingerprint: with the same earbuds
+  it was 21 to 285 ms. It follows the route: about 21 with the Bluetooth microphone on, about 278 with the phone's.
+
+## Restart test (`src/restart-test.ts`)
+Measures ten times: untouched, after reopening the microphone, after restarting the audio engine. It shows which of
+these moves the delay.
 
 ## Other tests (`src/analysis.ts`)
 Six chirps for a quick delay, which microphone hears taps, and how high the sound reaches.
