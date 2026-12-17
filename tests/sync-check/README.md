@@ -35,9 +35,11 @@
 | Different delays for different sweeps (487–496 ms) | **Not established.** Each was in another take, and the same sweep varied 3.2 ms between takes | `--bands`: two sweeps alternating in the same take |
 | Playhead leaps back 0.2 s once a second (phone) | Brave reports `outputLatency` ~21 ms, then ~240 ms for 16–50 ms, every second | `steadyOutputLatency()`: highest of the last 2 s (devhistory §AO) |
 | `getOutputTimestamp()` as a cure for that | Same jumps: built on the same figure | Not used |
+| Takes and clicks drift apart when playing from stop, fine after a jump | Muting disconnected the take; Chromium held it back until the playhead (output latency later) unmuted it | Muted by volume; `test:sync` checks the played mix (devhistory §AP) |
 | A take placed 12.5 ms early on the computer | AWNN's stall watch took the clocks' slow drift for a hiccup and added it | Open decision, see devhistory §AN |
 
 ## Rules for reading results
+- Compare what is **played** (the recorded mix), not only what was scheduled: the engine may do something else with a start command.
 - A method is consistent with itself; two methods may differ by a few ms because of *how* they measure (user's experience). Compare
   methods or sounds only alternating within the same take, never one after another.
 - Check a new method against a simulated route first: a pure delay, then a cut-off that delays all frequencies equally (`--lowpass`).

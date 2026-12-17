@@ -1912,3 +1912,32 @@ whole session; knowing which opening a measurement belongs to and asking for a c
 ruler off its place in 0 of 710 scrolling frames (before: 718 of 718). `npm run test:sync`: all 64 in sync. On the A14 (real size, zoomed in, 20 s):
 the drawn playhead stepped back once instead of 19 times (most likely the intended jump back for the count-in; not confirmed), the ruler off its place in 0 of 1073 scrolling
 frames; the view's jump to mid-screen is still there, as wanted.
+
+## AP. Takes Played Late From Stop: Muting Disconnected Them (2026-12-17)
+**Seen by the user (A14):** the metronome and the takes are not consistent, above all when playing from stop; once the playhead is moved
+it is fine. The user doubted every part of the chain (placement, head, metronome) and asked to find out which one moves.
+
+**How it was found, without assuming any of them:** the probe records what AWNN really plays (the mix where it leaves for the output,
+every sample with its frame number), with a take made of one sweep and the metronome playing another, and compares each sound against its
+own schedule. A plain buffer started by the probe on a beat is the control.
+- Metronome: 0.00 ms from its schedule. Control: 0.01 ms. **The take: 55.00 to 252.33 ms late behind its own start command**, a different
+  amount each play (steps of 10.67 ms = 512 frames), always about the reported output latency plus a little. The buffer played was the
+  recording itself; matching the whole buffer against the mix gave the same lateness.
+- Cause: `WebAudioPlayer.muted` disconnected the clip's gain node. Before a clip begins it counts as muted (`showPosition`: outside its
+  cues), and it was unmuted when the **playhead** reached it, which shows what is heard: output latency later, plus up to a frame.
+  Chromium does not advance a buffer source with no way to the output, so the take went on from where it stood, late by that time. A jump
+  restarts every clip from one start point while the clip is already connected, which is why moving the playhead "fixed" it. On the A14 the
+  reported output latency jumps between 21 and 240 ms, so the lateness changed from play to play.
+
+**Now:** `muted` sets a separate gain node (`muteNode`) to 0 or 1; nothing is disconnected. *(Past: `gainNode.disconnect()` and
+`connect(destination)`.)* The playhead's timing no longer touches the sound.
+
+**Checks:** the probe after the fix: the take 0.00 ms from its start command in 3 of 3 plays from stop; take against metronome the same in
+every play (−119.00 ms, which is the guessed delay that placed this test take). `npm run test:sync` now records the played mix, plays from stop with the
+count-in and the metronome off (the take is made of clicks, which would otherwise be matched against the live ones), and fails if the take
+is heard more than 1 ms after its start command. Against a build with the old muting: **fails, 362.67 ms** (simulated output latency 350 ms
+plus a frame). With the fix: 0.00 ms, all 65 checks in sync. 170 unit tests pass. Not yet on the phone. The first two versions of that
+check passed on the broken build (playback began inside the take; then the live clicks were matched): a check is only proven once it fails
+on the fault it is for.
+
+**Lesson:** a sync check that compares only scheduled times cannot see what the engine does with them. Check what is played.

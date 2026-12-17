@@ -31,8 +31,10 @@ old lines, don't pile up. Last updated: 2026-12-17.
   delay stored with each take (§AL).
 - **On the A14** (Brave, Chromium 158; §AM): §AI, §AK, §AL pass with a simulated microphone. Not yet with real sound, nor §AG's shifting of takes after a stall.
 - **Real sound on the A14 (§AN):** within one opening about ±3 ms; after each reload −18 to −55 ms. Pitfalls of measuring: `tests/sync-check/README.md`.
+- **Takes played late from stop (§AP):** muting disconnected them; now by volume. `test:sync` checks the played mix.
 - **Playhead and ruler (§AO):** the reported output delay is steadied (`outputLatency.ts`); the ruler is drawn inside the scrolling content.
 - **To discuss next:** the Timing check in the app (§AN, end), and what to do after a reopening.
+- **Postponed, remind the user:** band comparison with the phone's own microphone (`npm run test:sound -- --bands --mic=earpiece --real-size`, one earbud at the phone's lower edge, ~4 min).
 - iOS work is on `dev-0.9.3` in the folder `awnn0.9.3`, to be merged once tested.
 - **Waiting for the user's decision:** (1) stall during a take: message only; (2) silent microphone: warn, keep recording; (3) after Stop, keep recording for the measured delay so the end is not cut;
   whether to commit `reports/` and `research_notes/`.

@@ -44,10 +44,35 @@ function hook(mute) {
         if (!mutes.has(ctx)) { const g = ctx.createGain(); g.gain.value = 0; connect.call(g, ctx.destination); mutes.set(ctx, g); }
         return mutes.get(ctx);
     };
+    // Everything sent to the output also reaches the mix, which can be recorded: what is really played.
+    // Disconnecting a node cuts it from both, as from the output.
+    const mixes = new WeakMap();
+    const mix = (ctx) => { if (!mixes.has(ctx)) mixes.set(ctx, ctx.createGain()); return mixes.get(ctx); };
     AudioNode.prototype.connect = function (target, ...rest) {
+        if (target instanceof AudioDestinationNode && this !== window.__capturing) connect.call(this, mix(this.context));
         if (target instanceof AudioDestinationNode && this instanceof AudioWorkletNode) connect.call(this, tap(this.context));
         if (mute && target instanceof AudioDestinationNode) { connect.call(this, muted(this.context)); return target; }
         return connect.call(this, target, ...rest);
+    };
+    /** Records the mix, every sample with its frame number. */
+    window.__capture = async (on) => {
+        const ctx = window.__audioContext;
+        if (!window.__capturer) {
+            const code = `class C extends AudioWorkletProcessor { constructor() { super(); this.on = false; this.chunk = null; this.port.onmessage = (e) => { this.on = e.data; if (!this.on) this.flush(); }; }
+                flush() { if (this.chunk) { this.port.postMessage(this.chunk); this.chunk = null; } }
+                process(inputs) { const ch = inputs[0][0]; if (this.on && ch) { if (!this.chunk) this.chunk = { start: currentFrame, data: new Float32Array(48000), n: 0 };
+                    this.chunk.data.set(ch, this.chunk.n); this.chunk.n += ch.length; if (this.chunk.n + 128 > this.chunk.data.length) this.flush(); } return true; } }
+                registerProcessor('mix-capture', C);`;
+            await ctx.audioWorklet.addModule(URL.createObjectURL(new Blob([code], { type: 'text/javascript' })));
+            const node = new AudioWorkletNode(ctx, 'mix-capture'), silent = ctx.createGain();
+            silent.gain.value = 0;
+            connect.call(mix(ctx), node); connect.call(node, silent);
+            window.__capturing = silent; silent.connect(ctx.destination);
+            window.__chunks = [];
+            node.port.onmessage = (e) => window.__chunks.push({ start: e.data.start, data: e.data.data.subarray(0, e.data.n) });
+            window.__capturer = node;
+        }
+        window.__capturer.port.postMessage(on);
     };
     const silence = () => window.__audioContext.createMediaStreamDestination().stream;
     navigator.mediaDevices.getUserMedia = async () => silence();
@@ -60,6 +85,7 @@ function hook(mute) {
     const start = AudioBufferSourceNode.prototype.start;
     AudioBufferSourceNode.prototype.start = function (when, ...rest) {
         events.push({ type: 'SOURCE', when, offset: rest[0] ?? 0, duration: this.buffer?.duration ?? 0, now: this.context.currentTime });
+        if ((this.buffer?.duration ?? 0) > 5) window.__played = this.buffer;
         return start.call(this, when, ...rest);
     };
     const post = MessagePort.prototype.postMessage;
@@ -77,6 +103,25 @@ function hook(mute) {
         if (args[0] === 'RECORDING_DELTA') events.push({ type: 'CLIP', ...args[1] });
         return log.apply(this, args);
     };
+}
+
+/** In the page: how much later than its start command (`when`, s) the take really began in the recorded mix (ms). */
+async function takeLag(when) {
+    const sr = window.__audioContext.sampleRate, chunks = window.__chunks.splice(0);
+    const first = chunks[0].start, x = new Float32Array(chunks.at(-1).start + chunks.at(-1).data.length - first);
+    for (const c of chunks) x.set(c.data, c.start - first);
+    const played = window.__played.getChannelData(0);
+    const skip = Math.round(Math.max(0.3, first / sr - when + 0.3) * sr), length = Math.round(1.2 * sr), reach = Math.round(0.5 * sr);
+    const expected = Math.round(when * sr) - first + skip;
+    let best = -Infinity, lag = NaN;
+    for (let l = -reach; l <= reach; l++) {
+        const o = expected + l;
+        if (o < 0 || o + length > x.length) continue;
+        let sum = 0;
+        for (let i = 0; i < length; i += 4) sum += played[skip + i] * x[o + i];
+        if (sum > best) { best = sum; lag = l; }
+    }
+    return (lag / sr) * 1000;
 }
 
 /** In the page: start time (s) of every click in the last clip. A click already sounding when the clip begins has no start in it. */
@@ -236,6 +281,27 @@ try {
             });
             check(starts.length === clicks.length && errors.every((e) => Math.abs(e) < MAX_SCHEDULE_MS), `${name}: ${starts.length} start(s), clip ${errors.map((e) => e.toFixed(2)).join(', ')} ms from the clicks`);
         };
+        // What is really played: from stop with the count-in, the take begins after the playhead and must be
+        // heard at its start command. (Past: a take was muted, by disconnecting it, until the playhead reached it,
+        // and Chromium held it back by that time: output latency and more, until the next jump; devhistory §AP.)
+        {
+            const COUNT_IN = `[...document.querySelectorAll('button')].find((b) => b.title.startsWith('Count-in'))`;
+            // The take is made of clicks: with the metronome on, they would be matched against the live clicks instead.
+            const METRONOME = `[...document.querySelectorAll('button')].find((b) => b.title === 'Toggle Metronome')`;
+            for (let i = 0; i < 4 && !(await run(`/always/i.test(${COUNT_IN}.title)`)); i++) { await press(COUNT_IN); await sleep(200); }
+            await press(METRONOME); await sleep(200);
+            await rewind();
+            await run('window.__capture(true)');
+            await press(PLAY); await sleep(4500);
+            const list = await events();
+            await press(PLAY); await sleep(300);
+            await run('window.__capture(false)'); await sleep(300);
+            const started = list.find((e) => e.type === 'SOURCE' && e.duration > 5);
+            const lag = started ? await run(`(${takeLag})(${started.when})`) : NaN;
+            check(Math.abs(lag) < MAX_SCHEDULE_MS, `slow output, played from stop with the count-in: the take is heard ${lag.toFixed(2)} ms after its start command`);
+            await press(METRONOME); await sleep(200);
+            for (let i = 0; i < 4 && !(await run(`/^Count-in: recording/i.test(${COUNT_IN}.title)`)); i++) { await press(COUNT_IN); await sleep(200); }
+        }
         await rewind();
         await press(PLAY); await sleep(4000);
         together('slow output, play for 4 s', await events());

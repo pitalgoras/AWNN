@@ -4,6 +4,8 @@
 class WebAudioPlayer {
   private audioContext: AudioContext
   private gainNode: GainNode
+  /** Silences the clip outside its cues. Never disconnected: see `muted`. */
+  private muteNode: GainNode
   private bufferNode: AudioBufferSourceNode | null = null
   /** Replaced by a later start, but still sounding until then. */
   private leaving = new Set<AudioBufferSourceNode>()
@@ -30,7 +32,9 @@ class WebAudioPlayer {
     console.log('WebAudioPlayer constructor: audioContext ready');
 
     this.gainNode = this.audioContext.createGain()
-    this.gainNode.connect(this.audioContext.destination)
+    this.muteNode = this.audioContext.createGain()
+    this.gainNode.connect(this.muteNode)
+    this.muteNode.connect(this.audioContext.destination)
 
     if (options?.anchoredFrame !== undefined) {
       this._anchoredFrame = options.anchoredFrame;
@@ -274,18 +278,17 @@ async playAt(startTime: number) {
     if (this._muted === value) return
     this._muted = value
 
-    if (this._muted) {
-      this.gainNode.disconnect()
-    } else {
-      // When unmuting, reconnect the gain node.
-      // After disconnect(), the node is fully detached, so connect() is safe.
-      this.gainNode.connect(this.audioContext.destination)
-    }
+    // Silenced, never disconnected: Chromium does not advance a source whose way to the output is cut,
+    // so a clip unmuted when the playhead (what is heard, output latency later) reached it went on from
+    // where it stood, late by that time, until the next jump (devhistory §AP).
+    // (Past: gainNode.disconnect() / connect(destination).)
+    this.muteNode.gain.value = this._muted ? 0 : 1
   }
 
   destroy() {
     this.pause()
     this.gainNode.disconnect()
+    this.muteNode.disconnect()
     this.bufferNode?.disconnect()
     this.listeners.clear()
   }
