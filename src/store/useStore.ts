@@ -1,3 +1,4 @@
+import { lastTakeToPlace, placeWithDelay, type TakeLatency } from '../audio/recording/latencyComp';
 import { create } from 'zustand';
 import { persist, subscribeWithSelector } from 'zustand/middleware';
 import { mutative } from 'zustand-mutative';
@@ -17,6 +18,8 @@ export interface Phrase {
   peaks?: number[][]; // Pre-calculated peaks for WaveSurfer
   startPosition: number;
   originalStartPosition?: number;
+  /** Recorded takes only: the delay it was placed with. */
+  latency?: TakeLatency;
   headLength: number; // Head length used when this clip was recorded
   anchoredFrame?: number; // Frame offset from UserTime 0 (ground truth)
   originalAnchoredFrame?: number; // Original anchor for Reset/Undo
@@ -142,6 +145,10 @@ interface AppState {
   isReady: boolean;
   /** Short message after a recording that left no clip. */
   recordingNotice: string | null;
+  /** A take was recorded with a setup whose delay was never measured: its name. */
+  uncalibratedNotice: string | null;
+  /** After calibrating: the last take would now be placed elsewhere. */
+  takeToPlace: { trackId: string; phraseId: string; delayMs: number } | null;
   /** Record was pressed and the microphone is not ready yet. */
   micPreparing: boolean;
   deviceChangeNotif: { setupKey: string; name: string; timestamp: number } | null;
@@ -198,6 +205,9 @@ interface AppState {
   setWaveformQuality: (quality: 'low' | 'medium' | 'high') => void;
   setIsReady: (isReady: boolean) => void;
   setRecordingNotice: (notice: string | null) => void;
+  setUncalibratedNotice: (setupName: string | null) => void;
+  /** Puts the take where it was sung, by the delay just measured; or leaves it. */
+  answerTakeToPlace: (place: boolean) => void;
   setMicPreparing: (preparing: boolean) => void;
   setDeviceChangeNotif: (notif: { setupKey: string; name: string; timestamp: number } | null) => void;
   setResponsiveLayout: (layout: { trackHeight: number, metronomeHeight: number, sidebarWidth: number }) => void;
@@ -299,6 +309,8 @@ const defaultSettings = {
   baseLatencyMs: 0,
   deviceLatencyCache: {},
   recordingNotice: null,
+  uncalibratedNotice: null,
+  takeToPlace: null,
   micPreparing: false,
   deviceChangeNotif: null,
   // Configurable button sizes (CSS pixels)
@@ -467,6 +479,9 @@ export const useStore = create<AppState>()(
         getDeviceLatency: (fingerprint) => get().deviceLatencyCache[fingerprint],
         setDeviceLatency: (profile) => set((state) => {
           state.deviceLatencyCache[profile.deviceFingerprint] = profile;
+          state.uncalibratedNotice = null;
+          const last = lastTakeToPlace(state.tracks, profile.deviceFingerprint, profile.totalRoundtripMs, state.extraLatencyMs);
+          state.takeToPlace = last && { ...last, delayMs: profile.totalRoundtripMs };
         }),
         clearDeviceLatency: (fingerprint) => set((state) => {
           delete state.deviceLatencyCache[fingerprint];
@@ -475,6 +490,22 @@ export const useStore = create<AppState>()(
         setWaveformQuality: (quality) => set({ waveformQuality: quality }),
         setIsReady: (isReady) => set({ isReady }),
         setRecordingNotice: (notice) => set({ recordingNotice: notice }),
+        setUncalibratedNotice: (setupName) => set({ uncalibratedNotice: setupName }),
+        answerTakeToPlace: (place) => {
+          const { takeToPlace, extraLatencyMs, tracks } = get();
+          const take = takeToPlace && tracks.find(t => t.id === takeToPlace.trackId)?.phrases.find(p => p.id === takeToPlace.phraseId);
+          const position = take ? placeWithDelay(take, takeToPlace.delayMs, extraLatencyMs) : null;
+          set({ takeToPlace: null });
+          if (!place || !takeToPlace || position === null) return;
+          // Its original position first, so that the anchor and Reset follow the new one.
+          set((state) => {
+            const p = state.tracks.find(t => t.id === takeToPlace.trackId)?.phrases.find(x => x.id === takeToPlace.phraseId);
+            if (!p?.latency) return;
+            p.originalStartPosition = position;
+            p.latency = { ...p.latency, measured: true, delayMs: takeToPlace.delayMs, extraMs: extraLatencyMs };
+          });
+          get().updatePhrasePosition(takeToPlace.trackId, takeToPlace.phraseId, position);
+        },
         setMicPreparing: (preparing) => set({ micPreparing: preparing }),
         setDeviceChangeNotif: (notif) => set({ deviceChangeNotif: notif }),
         setResponsiveLayout: (layout) => set(layout),

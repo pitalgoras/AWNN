@@ -17,7 +17,7 @@ Long-press feedback chat with SidebarPanel shell, silent polling, cookie persist
 > **Updated 2026-12-16.** Done: profiles per audio setup (§AE, §AH), noticing a changed setup, opening the microphone steadily (§AG).
 > Built as a page, not in the app yet: the box test (`packages/audio-latency`), which replaces the sweep of tests below. Dropped: the clap test as
 > the main test (people clap tens of ms off the beat; nobody should have to keep time). Open: an automatic check during the
-> count-in, a warning for setups never measured. The list below is the plan of June 2026.
+> count-in, ~~a warning for setups never measured~~ (done 2026-12-17, §AL). The list below is the plan of June 2026.
 
 
 The test-bed algorithms need to be converted into a unified calibration flow within the production app:
@@ -26,6 +26,14 @@ The test-bed algorithms need to be converted into a unified calibration flow wit
 - **Auto-run on device change** — Auto-calibrate when a new audio device is detected
 - **Visual calibration fallback** — Manual alignment overlay for impossible cases (Bluetooth with aggressive AEC)
 - **Confidence scoring** — Combine results from multiple tests into a single confidence-weighted latency estimate
+
+### Using the delay stored with each take (idea, 2026-12-17)
+Every recorded take keeps the delay it was placed with (`Phrase.latency`: setup, measured or guessed, delay, fine-tuning, stall). After calibrating, AWNN
+asks about the last take only. The same data would allow, if wanted:
+- moving all takes of that setup that were placed by a guess, after one question with a list;
+- a switch per take, "measured delay on/off", with a preview in a loop (`TakeBar` has the loop).
+
+Takes recorded before 2026-12-17 have no such data and cannot be included.
 
 ## Still Future: Metronome Enhancements
 

@@ -12,7 +12,7 @@ import { perfLogger } from '../../utils/PerformanceLogger';
 import type { DeviceLatencyProfile } from '../../store/useStore';
 import { currentSetup } from '../../../packages/audio-latency/src/setup';
 import { openSteadyMicrophone, type SteadyMic } from '../../../packages/audio-latency/src/steady-mic';
-import { latencyCompensation } from './latencyComp';
+import { setupDelay, type TakeLatency } from './latencyComp';
 
 export interface RecordingConfig {
   rawRecordingMode: boolean;
@@ -344,7 +344,15 @@ export class RecordingEngine {
     const profile = this.mic ? this.config.deviceLatencyCache?.[this.mic.setup.key] : undefined;
     const grown = this.mic ? (this.mic.extraMs() ?? Infinity) - this.takeExtraMs : 0;
     if (grown > 0) console.warn('RecordingEngine: the audio engine stood still during this take; what follows lands late by ms:', grown);
-    const latencyCompMs = latencyCompensation(profile, outputLatencyMs, baseLatencyMs, this.config.extraLatencyMs || 0) + this.takeExtraMs;
+    const latency: TakeLatency = {
+      setupKey: this.mic?.setup.key ?? '',
+      setupName: this.mic?.setup.name ?? '',
+      measured: !!profile,
+      delayMs: setupDelay(profile, outputLatencyMs, baseLatencyMs),
+      extraMs: this.config.extraLatencyMs || 0,
+      stallMs: this.takeExtraMs,
+    };
+    const latencyCompMs = latency.delayMs + latency.extraMs + latency.stallMs;
     // The audio that was actually captured before the punch-in: shorter than
     // requested if the microphone had only just been opened.
     const headLength = Math.max(0, (anchoredFrame - firstFrame) / sampleRate);
@@ -385,6 +393,7 @@ export class RecordingEngine {
       peaks: peaks,
       startPosition: startPos,
       originalStartPosition: startPos,
+      latency,
       headLength,
       anchoredFrame: anchoredFrame,
       originalAnchoredFrame: anchoredFrame,

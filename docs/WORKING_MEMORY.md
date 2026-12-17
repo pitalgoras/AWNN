@@ -2,7 +2,7 @@
 
 Short notes for whoever (or whatever) works on AWNN. `CLAUDE.md` imports this file, so it is loaded at the start of every session and
 again after the context is compressed. **It points to the docs, it does not replace them.** Keep it under about 120 lines: replace
-old lines, don't pile up. Last updated: 2026-12-16.
+old lines, don't pile up. Last updated: 2026-12-17.
 
 ## Every session
 1. **Before the first code change on a subject, read the sections about it** (map below): whole sections, not keyword hits. Not all docs
@@ -27,11 +27,11 @@ old lines, don't pile up. Last updated: 2026-12-16.
 
 ## Where things stand
 - Branch `one-start-time` (not merged): one start time (§AB), Device Check and box test (§AC, §AD), calibration per setup (§AE), steady
-  microphone (§AF, §AG), Android setup ID (§AH), one start point without corrections (§AI).
-- **Not tried on a phone yet:** §AG's shifting of takes after a stall, and all of §AI.
+  microphone (§AF, §AG), Android setup ID (§AH), one start point without corrections (§AI), tempo question (§AK), calibration notice and the
+  delay stored with each take (§AL).
+- **Not tried on a phone yet:** §AG's shifting of takes after a stall, and all of §AI, §AK, §AL.
 - iOS work is on `dev-0.9.3` in the folder `awnn0.9.3`, to be merged once tested.
-- **Waiting for the user's decision:** (1) stall during a take: message only; (2) silent microphone: warn, keep recording; (3) "delay not
-  measured for this device" once per session; (4) after Stop, keep recording for the measured delay so the end is not cut;
+- **Waiting for the user's decision:** (1) stall during a take: message only; (2) silent microphone: warn, keep recording; (3) after Stop, keep recording for the measured delay so the end is not cut;
   whether to commit `reports/` and `research_notes/`.
 
 ## Rules the user has set
@@ -46,7 +46,7 @@ old lines, don't pile up. Last updated: 2026-12-16.
 - UserTime (Bar 1 = 0) + one bar = RealTime. Clips are stored in UserTime.
 - `MultiTrack.startFrom()` gives every clip and the clicks one start point on the AudioContext's clock. Nothing is corrected in between.
 - The playhead shows what is heard (output latency subtracted). It must never move audio.
-- A take starts at the transport's base; at stop it moves back by head + measured delay + stall.
+- A take starts at the transport's base; at stop it moves back by head + measured delay + stall, and keeps these figures (`Phrase.latency`).
 - Stored anchors (`anchoredFrame`) are information only, not used for playback.
 
 ## Planned, and the code that waits for it
@@ -60,6 +60,7 @@ Check this before changing or removing anything nearby. Details: `FUTURE_ENHANCE
 | "Record same take again" / New take | `undoAndReRecord` in `useAudioEngine.ts`: not called yet, not dead |
 | Focus Mode: play 1.5 s before to 1.5 s after a crossfade, others 30 % lower | Could use `setLoop`/`startFrom`, plus a stop at an exact time |
 | Dragging clips into negative time and past the end | `startFrom` already plays clips that begin before 0; `shiftAllPhrases` does not move anchors |
+| Delay per take: apply a new measurement to all takes of a setup, switch it per take, with preview | `Phrase.latency`, `placeWithDelay()`. Only the last take is asked about now, by the user's choice |
 | Custom click sounds | `SET_CLICK_SOUNDS` |
 | Visual beat indicator | Show it when the click is *heard* (add output latency) |
 | Vocal calibration | `POLL`/`SNAPSHOT` in `calibration-test.worklet.js` |
@@ -70,8 +71,7 @@ Check this before changing or removing anything nearby. Details: `FUTURE_ENHANCE
 | Paged waveforms, canvas grid, splitting `useAudioEngine` | `docs/plans/`, `PERFORMANCE_PLAN.md` |
 
 ## Known gaps between docs and code (found 2026-12-16)
-- AWNN asks for a calibration only when the setup changes while it is open, for 6 seconds. A setup never calibrated at start-up gives no
-  warning; a change the browser does not show (another Bluetooth speaker on Android) gives none either.
+- A change the browser does not show (another Bluetooth speaker on Android) gives no calibration notice and uses the wrong saved delay.
 - `BpmInput` (typing, scrubbing, arrow keys) and `PlayheadSlider` are described as features but not shown anywhere.
 - Adding a clip rebuilds the whole player (`trackStructureHash`), although §22 replaced that by `addTrack()`. The app does not call the
   player's `addTrack()` now.

@@ -24,6 +24,7 @@ import { exportProject, importProject } from './audio/project/projectIO';
 
 import { TransportTimeDisplay } from './components/TransportTimeDisplay';
 import { RecordingNotice } from './components/RecordingNotice';
+import { CalibrationNotice } from './components/CalibrationNotice';
 import { DeviceChangeBanner } from './components/DeviceChangeBanner';
 import { VisualCalibrationModal } from './components/modals/VisualCalibrationModal';
 import { ConfirmModal } from './components/modals/ConfirmModal';
@@ -1232,6 +1233,7 @@ export default function App() {
 
       {/* Device Change Notification */}
       <RecordingNotice />
+      <CalibrationNotice onOpenCalibration={() => setShowCalibration(true)} />
       <DeviceChangeBanner onOpenCalibration={() => setShowCalibration(true)} />
 
       {/* Calibration Modal */}

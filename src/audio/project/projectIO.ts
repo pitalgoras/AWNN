@@ -52,6 +52,7 @@ export async function exportProject(state: any, fileName?: string): Promise<bool
           id: phrase.id,
           startPosition: phrase.startPosition,
           originalStartPosition: phrase.originalStartPosition,
+          latency: phrase.latency,
           headLength: phrase.headLength,
           anchoredFrame: phrase.anchoredFrame,
           originalAnchoredFrame: phrase.originalAnchoredFrame,

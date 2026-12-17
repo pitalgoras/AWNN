@@ -331,6 +331,60 @@ try {
     check(list.filter((e) => e.type === 'START_AT').length === 1, 'play while the microphone gets ready: playback is not started again');
     await press(REC); await sleep(1500);
     await checkClip('play while the microphone gets ready', list.concat(await events()), trackStart(list));
+
+    // A setup never calibrated: told after the first take, then the take is placed again.
+    await send('Page.addScriptToEvaluateOnNewDocument', { source: `if (location.search === '?uncalibrated') { const o = JSON.parse(localStorage.getItem('awnn-settings')); Object.assign(o.state, { deviceLatencyCache: {}, extraLatencyMs: 0 }); localStorage.setItem('awnn-settings', JSON.stringify(o)); }` });
+    await send('Page.navigate', { url: `http://127.0.0.1:${server.address().port}/?uncalibrated` });
+    await sleep(1500);
+    for (let i = 0; i < 60 && !(await run(`!!(${record(0)}) && !!(${PLAY}) && !!window.__audioContext`)); i++) await sleep(250);
+    await sleep(2500); await events();
+    const named = (text) => `[...document.querySelectorAll('button')].find((b) => b.textContent.trim().startsWith('${text}'))`;
+    const told = () => run(`document.querySelector('[role=alert]')?.textContent ?? ''`);
+    const take = async () => {
+        await press(REC);
+        for (let i = 0; i < 60 && !(await run(`window.__sync.some((e) => e.type === 'START_RECORDING')`)); i++) await sleep(250);
+        await sleep(4500); const during = await told(); await press(REC); await sleep(1500);
+        return { clip: (await events()).find((e) => e.type === 'CLIP'), during };
+    };
+    const first = await take();
+    check(first.during === '' && /Test microphone.*never measured/.test(await told()), `uncalibrated: told after the take, not during it ("${await told()}")`);
+    await sleep(5000);
+    check(/never measured/.test(await told()), 'uncalibrated: the notice stays until it is closed');
+    await run(`document.querySelector('[role=alert] button[title=Close]').click()`); await sleep(200);
+    await rewind();
+    const second = await take();
+    check((await told()) === '', 'uncalibrated: told once, not after every take');
+    check(Math.abs(second.clip?.latencyCompMs - first.clip?.latencyCompMs) < 60 && second.clip?.hasCache === false, 'uncalibrated: both takes placed by the guess');
+
+    // A new session: calibrate from the notice, then move the take.
+    await send('Page.navigate', { url: `http://127.0.0.1:${server.address().port}/?uncalibrated` });
+    await sleep(1500);
+    for (let i = 0; i < 60 && !(await run(`!!(${record(0)}) && !!(${PLAY}) && !!window.__audioContext`)); i++) await sleep(250);
+    await sleep(2500); await events();
+    const { clip: guessed } = await take();
+    await press(named('Calibrate')); await sleep(500);
+    await press(`(${named('Start')}) ?? (${named('Run')}) ?? (${named('Begin')})`);
+    const ACCEPT = named('Accept Calibration');
+    for (let i = 0; i < 80 && !(await run(`!!(${ACCEPT})`)); i++) await sleep(250);
+    await run(`(() => { const i = [...document.querySelectorAll('input[type=range]')].find((x) => Number(x.max) >= 600); Object.getOwnPropertyDescriptor(HTMLInputElement.prototype, 'value').set.call(i, '465'); i.dispatchEvent(new Event('input', { bubbles: true })); })()`);
+    await sleep(200); await press(ACCEPT); await sleep(600);
+    const question = await run(`[...document.querySelectorAll('h2')].find((h) => h.textContent === 'Move your last take?')?.parentElement.parentElement.textContent ?? ''`);
+    const stall = guessed.latencyCompMs - Number(/guessed delay of (\d+) ms/.exec(question)?.[1]);
+    const shift = 465 + stall - guessed.latencyCompMs;
+    check(/Measured now: 465 ms/.test(question) && question.includes(`${Math.abs(Math.round(shift))} ms ${shift > 0 ? 'earlier' : 'later'}`), `calibrated after a take: asks to move it ("${question}")`);
+    await press(named('Move it')); await sleep(600);
+    await rewind(); await events();
+    await press(PLAY); await sleep(1500);
+    {
+        const played = await events();
+        const c = played.find((e) => e.type === 'START_AT');
+        const t = played.find((e) => e.type === 'SOURCE' && Math.abs(e.duration - guessed.headLength) > 0.01 && e.duration > 2);
+        const at = t && (t.when - t.offset) - (c.nextBeatFrame / c.sr - c.beatIndex * BAR / 4) - BAR; // where it sounds, in UserTime
+        check(Math.abs((at - (guessed.startPos - shift / 1000)) * 1000) < MAX_SCHEDULE_MS, `calibrated after a take: it sounds ${(shift).toFixed(0)} ms earlier than before (${((at - guessed.startPos) * -1000).toFixed(2)})`);
+    }
+    await press(PLAY); await rewind(); await events();
+    const { clip: measured } = await take();
+    check(measured?.hasCache && Math.abs(measured.latencyCompMs - 465 - stall) < 60 && (await told()) === '', `calibrated: the next take uses the measured delay (${measured?.latencyCompMs} ms), no notice`);
 } finally {
     browser.kill();
     server.close();

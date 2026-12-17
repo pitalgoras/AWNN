@@ -60,6 +60,9 @@
    | Not calibrated | `outputLatency + baseLatency + defaultHWCompMs(outputLatency) + extraLatencyMs`, a guess from what the browser reports |
 
    *(Past: filed under microphone ID + `outputLatency` rounded to 5 ms, and the change in browser-reported latency since calibrating was added to the measured delay. Older entries no longer match.)*
+   The figures are kept with the take as `latency { setupKey, setupName, measured, delayMs, extraMs, stallMs }`, also in saved songs and `.awnn` files
+   (2026-12-17, devhistory §AL). After calibrating, `placeWithDelay()` works out from them where the last take belongs; if the user agrees, that becomes its
+   `originalStartPosition`, so Reset leads there too. A take moved by hand is recognised by `startPosition ≠ originalStartPosition`.
 3. **Placement** (`clipStart()`):
    ```
    head     = (anchoredFrame − firstFrame) / sampleRate   // what was really captured

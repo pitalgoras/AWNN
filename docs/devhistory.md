@@ -1804,3 +1804,23 @@ Decision: with clips in the song, ask once before the tempo changes, when the ad
   "Change to …" and "Keep …"; closing the question goes back to the dialog. Without clips every step applies at once, as before.
 - **Plans:** the question belongs to one tempo for the whole song. With tempo per bar (`barTempo`) it has to say from which bar.
 - **Checks:** `test:sync` adjusts three times, closes, keeps, then changes tempo and signature while playing, and compares clip and clicks.
+
+## AL. Telling When the Delay Was Never Measured, and the Delay Kept With Each Take (2026-12-17)
+**Problem:** the calibration banner came only when the setup changed while AWNN was open. Starting with a setup never calibrated gave no sign, and the guess can be hundreds
+of ms off (52 ms guessed for 465 ms on the A14).
+
+**Decisions (user)**
+- A notice after the first take with such a setup, never in the way of recording.
+- After calibrating, ask about the **last take only**.
+- The user suggested keeping the delay with each take instead of a "moved" flag. Done: it is little data and cannot be found out later. Doing more with it is an idea for later
+  (`FUTURE_ENHANCEMENTS.md`).
+
+**Now**
+- `CalibrationNotice.tsx`: the notice stays until closed, once per setup and session, hidden while recording. A change of setup replaces it by the banner.
+- `Phrase.latency` holds setup, measured or guessed, delay, fine-tuning and stall. `.awnn` lists its fields one by one, so it was added there.
+- The question names the take, the old and the new delay and how far it would move. No "moved" flag is needed: a moved take has left its `originalStartPosition`, and the
+  question then says that the own move would be undone.
+- It asks only if the last recorded take used the setup just calibrated and would move by at least 1 ms. Takes without stored delay are never asked about.
+
+**Checks:** unit tests for placing and for choosing the take; `test:sync` records without calibration, calibrates from the notice, moves the take and compares by playing it: 334 ms as
+announced, 0.00 ms off. Not tried on a phone. Limit: where the browser shows no difference between two devices (Bluetooth speakers on Android), nothing is noticed.

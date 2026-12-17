@@ -55,6 +55,7 @@ export function useAudioEngine() {
   const metronomeEngineRef = useRef<MetronomeEngine | null>(null);
   const recordingEngineRef = useRef<RecordingEngine | null>(null);
   const wasPlayingRef = useRef(false);
+  const toldUncalibratedRef = useRef(new Set<string>());
   const barRef = useRef(2); // length of the bar before the song, as the multitrack has it now
   const clicksWereOnRef = useRef(false);
   const metronomeEnabledRef = useRef(true);
@@ -167,6 +168,12 @@ const {
           if (lastPhrase) {
             lastRecordingRef.current = { trackId, phraseId: lastPhrase.id, startPosition: lastPhrase.startPosition };
           }
+          // Once per setup and session, after the first take: never in the way of recording.
+          const { latency } = phrase;
+          if (latency?.setupKey && !latency.measured && !toldUncalibratedRef.current.has(latency.setupKey)) {
+            toldUncalibratedRef.current.add(latency.setupKey);
+            useStore.getState().setUncalibratedNotice(latency.setupName);
+          }
         },
         onSeekTo: (time, allowNegative) => {
           console.log('callback: seekTo', { time, allowNegative });
@@ -265,6 +272,7 @@ const {
       if (before === null || before === setup.key) return;
       state.refreshAudioLatency();
       recordingEngineRef.current?.deviceChanged();
+      state.setUncalibratedNotice(null); // about the setup before; the banner says it for this one
       state.setDeviceChangeNotif({ setupKey: setup.key, name: setup.name, timestamp: Date.now() });
     };
 
