@@ -24,6 +24,7 @@ npm run lint       # eslint . --fix
 npm run test       # vitest run (all tests)
 npm run test:sync  # build + headless Chromium: tracks, clicks and clips in sync (local only, not in CI)
 npm run test:phone # the same, muted, in the browser of an Android phone on a USB cable (adb)
+npm run test:sound # real sound on the phone: earbuds in a box, takes must land on the beat (tests/sync-check/README.md)
 npx vitest run src/audio/recording/buffer-core.test.ts   # single test file
 npx vitest run -t "test name"                            # single test by name
 ```

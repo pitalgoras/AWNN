@@ -1840,3 +1840,46 @@ kept on by the page. `--shots=<folder>` saves the notices as pictures. If the ca
   start of a take was measured from the cut (up to 17 ms "off"). Provoked on purpose: 4 of 14 takes began inside a click, every complete click was within 0.02 ms.
 
 **Not covered:** the real delay, since the microphone is simulated. A real sound test (calibrate, play clicks, record them, compare) is to be discussed first.
+
+## AN. Real Sound on the Phone: What the Delay Does, and How Not to Measure It (2026-12-17)
+**Why (user):** automate the real test with Bluetooth earbuds: AWNN plays, the real microphone records, every click must land on its beat.
+Target 2.5 ms, 5 ms at worst (user). Test and pitfalls: `tests/sync-check/README.md`; `npm run test:sound`.
+
+**How it measures now:** AWNN's clicks are replaced by sweeps (40 ms) through the metronome's own `SET_CLICK_SOUNDS`, so they travel the
+same path. Each is found by matching its shape (and its shape a quarter turn on), first added up over all beats of the take, then each
+to a fraction of a sample. Before that it tries four ranges and keeps the clearest, lowers its level if the recording clips, and sets the
+phone's volumes near the top (put back afterwards). Calibrated with the delay measured from the first takes, so the method's own bias cancels.
+**Checked against a simulated route:** pure 430 ms delay: 430.06 ms, every sweep within 0.06 ms of its beat; with a cut-off at 3.4 kHz
+that delays all frequencies equally: all four sweeps within 0.13 ms of the true 432.65 ms, also the two that lose half their range.
+
+**Dead ends on the way (eight runs), so nobody repeats them**
+- 120 bpm: a delay of ~490 ms was matched to the *next* beat (shown −120 ms). Then: count-in not waited for, earlier takes heard again,
+  a stray loud sound taken for a click, AWNN's 1000/1500 Hz tone clicks too faint through the call-quality link (10–20× the background,
+  the sweeps up to 1800×), dialog buttons below the fold, `stats` latency taken for seconds, a phone locked in its box, a wobbly cable.
+- **AWNN's automatic calibration** (`LatencyCalibrator`, probe-based) said 26 ms where 487–494 ms were measured, twice, and opened the
+  microphone five more times. Dropped from the test; to be replaced (below).
+
+**Measured on the Samsung A14 (Brave, Skullcandy Dime 3, earbuds' microphone in call mode)**
+- AWNN opened the earbuds' microphone (the default). Android then routes playback as a call too (`bt_sco_hs`).
+- Within one opening: takes from stop, during playback and with the count-in off within about ±3 ms of each other. The sweeps of one take
+  sat on a few values about 2 ms apart (+0.8, +2.7, +6.0 ms). *Cause not known*; Bluetooth packets are a guess.
+- **After each reload: −18 to −55 ms** from the calibrated 494 ms (477, 450, 439, 474, 448 ms). A reload restarts the whole engine, so this
+  does not tell whether the microphone or the output side moved.
+- No reopening between takes: the openings counted were 2 at the start (Android opens twice, §AG), more for the calibration dialog, 2 per reload.
+- Chrome's figures do not follow the delay: output latency 21 ms throughout, `MediaStreamTrack.stats` latency 34–83 ms while the delay stayed put.
+- Different sweeps gave 487–496 ms, **but in different takes**: not established (user: each method is consistent with itself, two methods
+  differ by a few ms because of how they measure). `--bands` now compares two sweeps alternating within the same take.
+- On the computer, simulated: one take was placed 12.5 ms early because the stall watch (`steady-mic.ts`) added a hiccup that had not
+  happened. The open decision (a) about the stall watch now has a measured case.
+- The 3-minute take and the overdub were not finished (cable).
+
+**Articles read (user):** C. Wilson, "Scheduling web audio with precision" (web.dev; 2013 material): schedule on the audio clock, never
+with JavaScript timers (tens of ms late); look ahead ~100 ms, check every ~25 ms; draw from the audio clock (which leads what is heard by
+the output latency, hundreds of ms on Bluetooth). J. Sullivan, "A tale of no clocks": render everything offline and loop it, so nothing
+depends on the main thread; re-rendering on every change. Neither covers microphone delay, Bluetooth, or a delay that changes between
+openings. Nothing to change in AWNN: clicks are made sample by sample in a worklet, tracks start from one point on the audio clock, the
+playhead subtracts the output latency; the pre-rendered metronome was AWNN's old way (`ARCHITECTURE_HISTORY`).
+
+**Proposed, to discuss (not built):** a "Timing check" in the app (box test's sweeps, auto-matched, visual view zoomed to ±20 ms for checking
+and nudging, about 5 s) through the microphone that records, replacing the automatic calibration; keeping the microphone open for the
+whole session; knowing which opening a measurement belongs to and asking for a check after a reopening; choosing the phone's own microphone.

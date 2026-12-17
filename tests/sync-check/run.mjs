@@ -13,11 +13,9 @@
  * from this computer, so songs and settings of the real site are not touched.
  * `--shots=<folder>` also saves pictures of the notices at the screen's real size.
  */
-import { spawn, spawnSync } from 'node:child_process';
 import fs from 'node:fs';
-import http from 'node:http';
-import os from 'node:os';
 import path from 'node:path';
+import { openTab, serve, sleep, STAY_ON } from './browser.mjs';
 
 const args = process.argv.slice(2);
 const PHONE = args.includes('--phone');
@@ -28,22 +26,8 @@ const MAX_SCHEDULE_MS = 1;
 const MAX_CLICK_MS = 0.5;
 /** Default head: the sound kept from before the punch-in. It must never be cut short. */
 const HEAD_S = 0.5;
-const sleep = (ms) => new Promise((r) => setTimeout(r, ms));
 
-const chrome = !PHONE && [process.env.CHROME_PATH, 'chromium', 'chromium-browser', 'google-chrome', 'google-chrome-stable']
-    .find((c) => c && spawnSync(c, ['--version']).status === 0);
-if (!PHONE && !chrome) throw new Error('Chromium not found. Set CHROME_PATH.');
-if (!fs.existsSync(path.join(DIST, 'index.html'))) throw new Error(`No build in ${DIST}. Run npm run build first.`);
-
-const TYPES = { '.html': 'text/html', '.js': 'text/javascript', '.css': 'text/css' };
-const server = http.createServer((req, res) => {
-    const url = new URL(req.url, 'http://x').pathname;
-    const file = path.join(DIST, url === '/' ? 'index.html' : url);
-    if (!file.startsWith(DIST) || !fs.existsSync(file)) { res.writeHead(404); res.end(); return; }
-    res.writeHead(200, { 'content-type': TYPES[path.extname(file)] ?? 'application/octet-stream' });
-    fs.createReadStream(file).pipe(res);
-});
-await new Promise((r) => server.listen(0, '127.0.0.1', r));
+const server = await serve(DIST);
 
 /** Runs in the page before the app: records what it schedules and loops its output back. */
 function hook(mute) {
@@ -54,12 +38,7 @@ function hook(mute) {
         if (!taps.has(ctx)) taps.set(ctx, ctx.createGain());
         return taps.get(ctx);
     };
-    // On a phone: the screen stays on, the output stays open, but nothing is heard.
-    if (mute) {
-        const stayOn = () => { if (document.visibilityState === 'visible') navigator.wakeLock?.request('screen').catch(() => {}); };
-        addEventListener('load', stayOn);
-        document.addEventListener('visibilitychange', stayOn);
-    }
+    // On a phone: the output stays open, but nothing is heard.
     const mutes = new WeakMap();
     const muted = (ctx) => {
         if (!mutes.has(ctx)) { const g = ctx.createGain(); g.gain.value = 0; connect.call(g, ctx.destination); mutes.set(ctx, g); }
@@ -115,105 +94,15 @@ async function clickOnsets() {
     return onsets.filter((o) => o > 0.002);
 }
 
-const port = server.address().port;
-const adb = (...a) => {
-    const r = spawnSync('adb', a, { encoding: 'utf8' });
-    if (r.status !== 0) throw new Error(`adb ${a.join(' ')}: ${r.error?.message ?? r.stderr.trim()}`);
-    return r.stdout.trim();
-};
-
-/** Both return { write, onMessage, close }: DevTools messages to and from the browser. */
-function openDesktop() {
-    const profile = fs.mkdtempSync(path.join(os.tmpdir(), 'awnn-sync-'));
-    // DevTools over a pipe: no port, and no WebSocket needed.
-    const browser = spawn(chrome, ['--headless=new', '--no-sandbox', '--disable-gpu', '--remote-debugging-pipe', '--autoplay-policy=no-user-gesture-required', `--user-data-dir=${profile}`, 'about:blank'], { stdio: ['ignore', 'ignore', 'ignore', 'pipe', 'pipe'] });
-    return {
-        write: (text) => browser.stdio[3].write(text + '\0'),
-        onMessage: (fn) => {
-            let buffered = '';
-            browser.stdio[4].on('data', (chunk) => {
-                buffered += chunk;
-                const parts = buffered.split('\0');
-                buffered = parts.pop();
-                parts.forEach((p) => fn(JSON.parse(p)));
-            });
-        },
-        close: async () => {
-            browser.kill();
-            await sleep(500);
-            fs.rmSync(profile, { recursive: true, force: true, maxRetries: 5, retryDelay: 200 });
-        },
-    };
-}
-async function openPhone() {
-    if (typeof WebSocket === 'undefined') throw new Error('No WebSocket: use npm run test:phone (Node 20 or later).');
-    if (!/Awake/.test(adb('shell', 'dumpsys power | grep mWakefulness='))) throw new Error('The phone is asleep. Unlock it and open the browser.');
-    const local = adb('forward', 'tcp:0', 'localabstract:chrome_devtools_remote');
-    adb('reverse', `tcp:${port}`, `tcp:${port}`); // the phone's localhost is this computer: a secure page, so the microphone is allowed
-    const about = await (await fetch(`http://127.0.0.1:${local}/json/version`)).json();
-    console.log(`${adb('shell', 'getprop ro.product.model')}, Android ${adb('shell', 'getprop ro.build.version.release')}, ${about['Android-Package']}, ${about.Browser}`);
-    const socket = new WebSocket(about.webSocketDebuggerUrl);
-    await new Promise((r, j) => { socket.onopen = r; socket.onerror = () => j(new Error('The browser on the phone does not answer.')); });
-    return {
-        write: (text) => socket.send(text),
-        onMessage: (fn) => { socket.onmessage = (e) => fn(JSON.parse(e.data)); },
-        onLost: (fn) => { socket.onclose = fn; },
-        close: async () => {
-            socket.onclose = null;
-            socket.close();
-            // Already gone if the cable was pulled.
-            try { adb('forward', '--remove', `tcp:${local}`); adb('reverse', '--remove', `tcp:${port}`); } catch { /* nothing left to remove */ }
-        },
-    };
-}
-const browser = PHONE ? await openPhone() : openDesktop();
-let tidy = async () => {};
 let failures = 0;
 const check = (ok, text) => { console.log(`${ok ? 'ok  ' : 'FAIL'} ${text}`); if (!ok) failures++; };
 
+const tab = await openTab({ phone: PHONE, port: server.port, onDialog: (message) => check(false, `dialog: ${message}`) });
+const { send, run, press } = tab;
 try {
-    let id = 0; let session;
-    const waiting = new Map();
-    let lost = false;
-    browser.onLost?.(() => {
-        lost = true;
-        for (const w of waiting.values()) w.reject(new Error('Connection to the phone lost. Check the cable.'));
-    });
-    const send = (method, params = {}) => new Promise((resolve, reject) => {
-        if (lost) { reject(new Error('Connection to the phone lost. Check the cable.')); return; }
-        waiting.set(++id, { resolve, reject });
-        browser.write(JSON.stringify({ id, method, params, sessionId: session }));
-    });
-    browser.onMessage((m) => {
-        if (m.method === 'Page.javascriptDialogOpening') { if (m.params.type !== 'beforeunload') check(false, `dialog: ${m.params.message}`); void send('Page.handleJavaScriptDialog', { accept: true }); }
-        const w = waiting.get(m.id); waiting.delete(m.id);
-        if (w) { if (m.error) w.reject(new Error(m.error.message)); else w.resolve(m.result); }
-    });
-    const run = async (expression) => {
-        const r = await send('Runtime.evaluate', { expression, returnByValue: true, awaitPromise: true, userGesture: true });
-        if (r.exceptionDetails) throw new Error(r.exceptionDetails.exception?.description);
-        return r.result.value;
-    };
-    if (PHONE) {
-        // A tab left behind by a run that lost its connection. Only this test uses 127.0.0.1 on the phone.
-        const { targetInfos } = await send('Target.getTargets');
-        for (const t of targetInfos) if (t.type === 'page' && /^http:\/\/127\.0\.0\.1:\d+\//.test(t.url)) await send('Target.closeTarget', { targetId: t.targetId });
-    }
-    const { targetId } = await send('Target.createTarget', { url: 'about:blank' });
-    session = (await send('Target.attachToTarget', { targetId, flatten: true })).sessionId;
-    await send('Page.enable');
-    const ORIGIN = `http://127.0.0.1:${port}`;
+    const ORIGIN = tab.origin;
     const wide = () => send('Emulation.setDeviceMetricsOverride', { width: 1280, height: 800, deviceScaleFactor: 1, mobile: false });
     await wide();
-    if (PHONE) {
-        tidy = async () => {
-            await send('Page.navigate', { url: 'about:blank' });
-            await send('Storage.clearDataForOrigin', { origin: ORIGIN, storageTypes: 'all' });
-            session = undefined;
-            await send('Target.closeTarget', { targetId });
-        };
-        await send('Page.bringToFront');
-    }
     /** A picture as the phone shows it, then back to the size the checks use. */
     const shot = async (name) => {
         if (!SHOTS) return;
@@ -223,14 +112,10 @@ try {
         fs.writeFileSync(path.join(SHOTS, `${name}.png`), Buffer.from(data, 'base64'));
         if (PHONE) { await wide(); await sleep(1500); }
     };
+    if (PHONE) await send('Page.addScriptToEvaluateOnNewDocument', { source: STAY_ON });
     await send('Page.addScriptToEvaluateOnNewDocument', { source: `(${hook})(${PHONE})` });
     await send('Page.navigate', { url: `${ORIGIN}/` });
 
-    const press = async (button) => {
-        const at = await run(`(() => { const r = (${button})?.getBoundingClientRect(); return r && [r.left + r.width / 2, r.top + r.height / 2] })()`);
-        if (!at) throw new Error(`Button not found: ${button}`);
-        for (const type of ['mousePressed', 'mouseReleased']) { await send('Input.dispatchMouseEvent', { type, x: at[0], y: at[1], button: 'left', clickCount: 1 }); await sleep(30); }
-    };
     const icon = (names) => `[...document.querySelectorAll('button')].find((b) => b.querySelector('${names}'))`;
     const PLAY = icon('.lucide-play, .lucide-pause');
     const REWIND = icon('.lucide-rewind');
@@ -241,10 +126,7 @@ try {
 
     for (let i = 0; i < 60 && !(await run(`!!(${record(0)}) && !!(${PLAY}) && !!window.__audioContext`)); i++) await sleep(250);
     await sleep(2500);
-    if (PHONE) {
-        for (let i = 0; i < 40 && (await run('document.visibilityState')) !== 'visible'; i++) { await send('Page.bringToFront'); await sleep(500); }
-        if (await run('document.visibilityState') !== 'visible') throw new Error('The test tab is not in front. Unlock the phone and open the browser.');
-    }
+    await tab.inFront();
     // The last track, so playing back earlier clips never hides a click.
     const REC = record(4);
 
@@ -493,8 +375,7 @@ try {
     const { clip: measured } = await take();
     check(measured?.hasCache && Math.abs(measured.latencyCompMs - 465 - stall) < 60 && (await told()) === '', `calibrated: the next take uses the measured delay (${measured?.latencyCompMs} ms), no notice`);
 } finally {
-    await Promise.race([tidy().catch(() => {}), sleep(5000)]);
-    await browser.close();
+    await tab.close();
     server.close();
 }
 console.log(failures ? `\n${failures} check(s) failed` : '\nAll in sync');

@@ -13,7 +13,8 @@
         "lint": "eslint . --fix",
         "test": "vitest run",
         "test:sync": "npm run build && node tests/sync-check/run.mjs",
-        "test:phone": "npm run build && node --experimental-websocket tests/sync-check/run.mjs --phone"
+        "test:phone": "npm run build && node --experimental-websocket tests/sync-check/run.mjs --phone",
+        "test:sound": "npm run build && node --experimental-websocket tests/sync-check/real-sound.mjs"
     },
     "dependencies": {
         "@vercel/blob": "^1.1.1",

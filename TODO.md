@@ -23,4 +23,8 @@ Consistent recording clip alignment using `outputLatency + baseLatency + hwComp 
 - [x] Test count-in=always and count-in=None — checked by `npm run test:sync`; on phones still open
 - [x] ~~Dial the `defaultHWCompMs()` factor~~ → measure each setup instead (§AE)
 - [x] ~~Implement `docs/SINGLE_CLOCK_MIGRATION.md`~~ → one start time, another way (§AB); do not implement that plan
-- [ ] Remove calibrator code if unused (`LatencyCalibrator` is still offered in `VisualCalibrationModal`; decide when the box test is in the app)
+- [ ] Remove calibrator code if unused (`LatencyCalibrator` is still offered in `VisualCalibrationModal`; decide when the box test is in the app). On the A14 it said 26 ms for 487–494 (devhistory §AN)
+- [ ] Timing check in the app: sweeps auto-matched, visual view zoomed in, through the recording microphone; valid for one opening (§AN, to discuss)
+- [ ] Stall watch: a take was placed 12.5 ms early for a hiccup that did not happen (simulated, §AN); decision (a) pending
+- [ ] Find out whether the shift after a reload is the microphone's or the output's (§AN)
+- [ ] Ruler: bar and beat numbers overlap when beats are close (seen on the A14 at default zoom); leave numbers out when there is no room
