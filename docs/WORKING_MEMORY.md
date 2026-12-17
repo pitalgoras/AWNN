@@ -29,7 +29,8 @@ old lines, don't pile up. Last updated: 2026-12-17.
 - Branch `one-start-time` (not merged): one start time (§AB), Device Check and box test (§AC, §AD), calibration per setup (§AE), steady
   microphone (§AF, §AG), Android setup ID (§AH), one start point without corrections (§AI), tempo question (§AK), calibration notice and the
   delay stored with each take (§AL).
-- **Not tried on a phone yet:** §AG's shifting of takes after a stall, and all of §AI, §AK, §AL.
+- **On the A14** (Brave, Chromium 158; §AM): §AI, §AK, §AL pass with a simulated microphone. Not yet with real sound, nor §AG's shifting of takes after a stall.
+- **To discuss next:** a real sound test on the phone (calibrate, play clicks, record them, compare).
 - iOS work is on `dev-0.9.3` in the folder `awnn0.9.3`, to be merged once tested.
 - **Waiting for the user's decision:** (1) stall during a take: message only; (2) silent microphone: warn, keep recording; (3) after Stop, keep recording for the measured delay so the end is not cut;
   whether to commit `reports/` and `research_notes/`.
@@ -81,3 +82,4 @@ Check this before changing or removing anything nearby. Details: `FUTURE_ENHANCE
 - Build and unit tests: Node 20. `npm run test:sync`: local only, muted headless Chromium, about 2 minutes.
 - A green `test:sync` covers only what it looks at: starts, recordings, head, jumps, loop, tempo change, output delay of 350 ms.
 - It writes settings before the app starts; a running app overwrites them.
+- `npm run test:phone`: the same on an Android phone over USB, muted, about 5 minutes. The user must unlock it, open Brave and not touch it.

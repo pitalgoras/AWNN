@@ -1567,7 +1567,7 @@ comes before the chirps and before both tunes *(past: 0.8 s, and only before the
 Calibration does not need it: its anchor click is the last one. Open: the first count-in click in the app is
 probably swallowed too.
 
-### First phone: Samsung A14, Bluetooth earbuds, Chrome 158 (2026-12-15)
+### First phone: Samsung A14, Bluetooth earbuds, Brave (Chromium 158) (2026-12-15)
 Its built-in speaker and microphone are broken, so whatever was heard came from the earbuds.
 - **No reliable delay.** Device Check: chirps not heard (it asked to hold the earbud against the dead microphone).
   Calibration page: Early beep 491 ms (one run); MLS 326 ms in 1 sweep of 12, from bursts that disagree (295, 327,
@@ -1587,7 +1587,7 @@ Its built-in speaker and microphone are broken, so whatever was heard came from 
   below: 300.7 ms twice (280 simulated + about 20 of the simulated microphone), and no number from a deaf microphone.
 - Method, figures and limits: `packages/audio-latency/README.md`. First real result below.
 
-### First real measurement (2026-12-16): Samsung A14, Bluetooth earbuds, Chrome 158
+### First real measurement (2026-12-16): Samsung A14, Bluetooth earbuds, Brave (Chromium 158)
 Box test, "Default" microphone, processing off: **465.1 ms**, measured and confirmed within 0.5 ms, 8 s each.
 All three sounds gave the same delay: steady hiss 464.7 ms (confidence 46.3), on/off hiss 464.6 (13.3), chirps 464.6 (9.3).
 - Steady hiss was **not** removed by these earbuds; it was the clearest. Best below 3.4 kHz (on/off hiss up to 7 kHz).
@@ -1824,3 +1824,19 @@ of ms off (52 ms guessed for 465 ms on the A14).
 
 **Checks:** unit tests for placing and for choosing the take; `test:sync` records without calibration, calibrates from the notice, moves the take and compares by playing it: 334 ms as
 announced, 0.00 ms off. Not tried on a phone. Limit: where the browser shows no difference between two devices (Bluetooth speakers on Android), nothing is noticed.
+
+## AM. The Sync Check Runs on a Phone (2026-12-17)
+**Why (user):** can the tests be automated on the phone? Yes: an Android browser takes the same remote control as the headless one, over USB (`adb`).
+
+**Now:** `npm run test:phone` runs the same checks in the phone's browser. The app is served from this computer (`127.0.0.1` on the phone through `adb reverse`: a secure page, and
+another site than the preview, so songs and settings there are not touched; its own data is cleared at the end). Its own tab, output open but muted, simulated microphone, screen
+kept on by the page. `--shots=<folder>` saves the notices as pictures. If the cable drops it says so instead of hanging.
+
+**Found**
+- The A14's browser is Brave (Chromium 158), as in all earlier A14 tests: they were noted as "Chrome 158", which is what Brave tells pages. Same engine, so no difference is made.
+- Samsung A14, Android 15, Bluetooth output, first full run: 61 of 62 passed. Tracks, clicks and takes within 0.02 ms, head always 0.5 s, loop, tempo, signature, calibration notice,
+  last take moved by 328 ms as announced.
+- Two faults in the test: it stopped the take a fixed 6 s after Play, although Android opens the microphone twice (§AG) and may not be recording yet; and a click cut in half by the
+  start of a take was measured from the cut (up to 17 ms "off"). Provoked on purpose: 4 of 14 takes began inside a click, every complete click was within 0.02 ms.
+
+**Not covered:** the real delay, since the microphone is simulated. A real sound test (calibrate, play clicks, record them, compare) is to be discussed first.

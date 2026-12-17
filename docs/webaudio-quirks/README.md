@@ -9,7 +9,7 @@ moved back by exactly that delay. With Bluetooth earbuds we measured about half 
 
 We wanted to measure it once per set of headphones and store it. Then one phone gave this:
 
-| Samsung A14, Chrome 158, Bluetooth earbuds | Microphone first opened | Same microphone, reopened | Difference |
+| Samsung A14, Brave (Chromium 158), Bluetooth earbuds | Microphone first opened | Same microphone, reopened | Difference |
 |---|---|---|---|
 | Phone's microphone, test 1 | 688 ms | 510 ms | 179 ms |
 | Phone's microphone, test 2 | 642 ms | 515 ms | 128 ms |

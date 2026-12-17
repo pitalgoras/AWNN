@@ -12,7 +12,8 @@
         "preview": "vite preview",
         "lint": "eslint . --fix",
         "test": "vitest run",
-        "test:sync": "npm run build && node tests/sync-check/run.mjs"
+        "test:sync": "npm run build && node tests/sync-check/run.mjs",
+        "test:phone": "npm run build && node --experimental-websocket tests/sync-check/run.mjs --phone"
     },
     "dependencies": {
         "@vercel/blob": "^1.1.1",

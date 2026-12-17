@@ -81,6 +81,7 @@ older than `headCutoffFrame`.)*
 ### Checking it
 `npm run test:sync` builds the app, runs it in headless Chromium and fails if tracks, clicks and
 clips disagree by more than 1 ms. `timeline.test.ts` covers the arithmetic in `npm run test`.
+`npm run test:phone` runs the same checks, muted, in the browser of an Android phone on a USB cable (devhistory §AM).
 
 ---
 
