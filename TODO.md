@@ -28,3 +28,7 @@ Consistent recording clip alignment using `outputLatency + baseLatency + hwComp 
 - [ ] Stall watch: a take was placed 12.5 ms early for a hiccup that did not happen (simulated, §AN); decision (a) pending
 - [ ] Find out whether the shift after a reload is the microphone's or the output's (§AN)
 - [ ] Ruler: bar and beat numbers overlap when beats are close (seen on the A14 at default zoom); leave numbers out when there is no room
+- [x] Ruler one frame or more behind the scroll → drawn inside the timeline's content (devhistory §AO)
+- [x] Playhead leapt back 0.2 s once a second on Android → steadied output delay (§AO)
+- [ ] Playhead follow as a view mode (user, 2026-12-17): today it moves across the left half, then jumps to mid-screen and the timeline scrolls. Make that one selectable mode; others could be continuous scrolling or page by page
+- [ ] Playhead wobbles up to 1 px against the screen while the view follows it (scroll rounded to whole pixels, playhead not); small, seen on the computer and the phone

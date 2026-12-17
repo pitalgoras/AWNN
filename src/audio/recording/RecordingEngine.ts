@@ -5,6 +5,7 @@
   * REQUIREMENT: AudioWorklet is mandatory for this app to work correctly.
   * No fallback to MediaRecorder is provided.
   */
+import { steadyOutputLatency } from '../time/outputLatency';
 import { audioBufferToWav } from '../processing/audioBufferToWav';
 import { calculatePeaksAsync } from '../processing/audioUtils';
 import { clipStart, punchInWhilePlaying, type TimelineBase } from '../time/timeline';
@@ -336,9 +337,10 @@ export class RecordingEngine {
     const beatsPerSecond = (this.config.bpm || 120) / 60;
     const secondsPerBeat = 1 / beatsPerSecond;
     const secondsPerBar = secondsPerBeat * (this.config.timeSignature?.[0] || 4);
-    // Read directly from AudioContext at stop time to avoid stale values
-    // (Chrome returns 0-8ms for outputLatency before audio flows, then updates to ~46ms)
-    const outputLatencyMs = Math.round((audioContext.outputLatency || 0) * 1000);
+    // Read from the AudioContext at stop time to avoid stale values (Chrome returns 0-8 ms before
+    // audio flows), steadied: Android browsers report it jumping once a second (outputLatency.ts).
+    // Only the guess for a setup never calibrated uses it.
+    const outputLatencyMs = Math.round(steadyOutputLatency(audioContext) * 1000);
     const baseLatencyMs = Math.round((audioContext.baseLatency || 0) * 1000);
 
     const profile = this.mic ? this.config.deviceLatencyCache?.[this.mic.setup.key] : undefined;

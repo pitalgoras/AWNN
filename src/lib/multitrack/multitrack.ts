@@ -1,3 +1,4 @@
+import { steadyOutputLatency } from '../../audio/time/outputLatency'
 import WaveSurfer, { type WaveSurferOptions } from 'wavesurfer.js'
 import RegionsPlugin from 'wavesurfer.js/dist/plugins/regions.js'
 import TimelinePlugin, { type TimelinePluginOptions } from 'wavesurfer.js/dist/plugins/timeline.js'
@@ -572,8 +573,10 @@ class MultiTrack extends EventEmitter<MultitrackEvents> {
       this.turnLoop(now)
 
       // The playhead shows what the user is hearing, which is what was rendered
-      // outputLatency ago, perhaps still from before a loop's return.
-      const outputLatency = (this.audioContext as AudioContext & { outputLatency?: number }).outputLatency || 0
+      // outputLatency ago, perhaps still from before a loop's return. Steadied: Android
+      // browsers report it jumping once a second (outputLatency.ts).
+      // (Past: each frame's raw outputLatency; the playhead leapt back 0.2 s once a second on the A14.)
+      const outputLatency = steadyOutputLatency(this.audioContext)
       const heard = now - outputLatency
       while (this.segments.length > 1 && this.segments[1].ctxTime <= heard) this.segments.shift()
       const { ctxTime, position: from } = this.segments[0]

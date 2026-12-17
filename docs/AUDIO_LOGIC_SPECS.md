@@ -39,7 +39,7 @@ To prevent accidental edits during playback and mixing, the main toolbar has two
 
 ## 4. Latency Compensation & Sync
 
-*   **Visual Sync:** the playhead is drawn at `currentTime − outputLatency` so the cursor matches what the user hears.
+*   **Visual Sync:** the playhead is drawn at `currentTime − outputLatency` so the cursor matches what the user hears. The figure is steadied (`steadyOutputLatency()`, highest of the last 2 s; devhistory §AO). The bar ruler is drawn inside the scrolling content, so it moves with the playhead in the same frame.
 *   **Recording Sync:** `latencyCompMs` is subtracted from the clip start. A calibrated setup uses its measured delay as it is; otherwise it is a guess from browser-reported latency. Setups are recognised by device IDs. See `RECORDING_LOGIC.md` and devhistory §AE.
     *(Past, until 2026-12-16: *   **Recording Sync:** `latencyCompMs` is subtracted from the clip start. `outputLatency`/`baseLatency` are read directly from the AudioContext at stop time. Three paths: 1. Cached device profile with capture-time latencies: `browserLatency + (totalRoundtrip − captureBrowserLatency) + extraLatencyMs` 2. Legacy cached profile: `totalRoundtrip + extraLatencyMs` 3. No profile: `browserLatency + defaultHWCompMs(outputLatency) + extraLatencyMs`, with `defaultHWCompMs = outputLatency === 0 ? 60 : round(1.25 × outputLatencyMs)` *   **Device profiles:** `deviceLatencyCache[deviceFingerprint]`, fingerprint `${inputDeviceId}-${round(outputLatencyMs/5)×5}`, written by the calibration modals (`VisualCalibrationModal`: visual alignment or automatic `LatencyCalibrator` probe).)*
 *   **`anchoredFrame` / `originalAnchoredFrame`:** stored per phrase; `originalAnchoredFrame` is the Reset/Undo reference.

@@ -57,7 +57,7 @@
    | Setup | `latencyCompMs` |
    |---|---|
    | Calibrated | `totalRoundtripMs + extraLatencyMs`: the measured delay as it is |
-   | Not calibrated | `outputLatency + baseLatency + defaultHWCompMs(outputLatency) + extraLatencyMs`, a guess from what the browser reports |
+   | Not calibrated | `outputLatency + baseLatency + defaultHWCompMs(outputLatency) + extraLatencyMs`, a guess from what the browser reports (`outputLatency` steadied: highest reading of the last 2 s, devhistory §AO) |
 
    *(Past: filed under microphone ID + `outputLatency` rounded to 5 ms, and the change in browser-reported latency since calibrating was added to the measured delay. Older entries no longer match.)*
    The figures are kept with the take as `latency { setupKey, setupName, measured, delayMs, extraMs, stallMs }`, also in saved songs and `.awnn` files
@@ -91,7 +91,7 @@ clips disagree by more than 1 ms. `timeline.test.ts` covers the arithmetic in `n
 3. **One start point for everything** (`MultiTrack.startFrom`, devhistory §AI): Play, a jump, a loop's return and a tempo change give all
    clips the same new start, 0.05 s ahead (0.1 s for Play), and the `schedule` event gives it to the clicks. Between these moments
    nothing is corrected: all tracks run on one clock. A moved clip joins the existing start point (so does one added with `addTrack()`, which the app does not use now).
-4. The playhead shows what is *heard* (rendered position − `outputLatency`); it never moves a track.
+4. The playhead shows what is *heard* (rendered position − `outputLatency`, steadied by `steadyOutputLatency()`: Android browsers report it jumping once a second, devhistory §AO); it never moves a track. *(Past: each frame's raw value.)*
 5. Loops return on the audio clock, scheduled up to 0.3 s ahead, without a gap. Recording switches the loop off for the take.
 6. Tempo and time signature cannot change during a take or while the microphone gets ready.
 

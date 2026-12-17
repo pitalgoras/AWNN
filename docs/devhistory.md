@@ -1883,3 +1883,32 @@ playhead subtracts the output latency; the pre-rendered metronome was AWNN's old
 **Proposed, to discuss (not built):** a "Timing check" in the app (box test's sweeps, auto-matched, visual view zoomed to ±20 ms for checking
 and nudging, about 5 s) through the microphone that records, replacing the automatic calibration; keeping the microphone open for the
 whole session; knowing which opening a measurement belongs to and asking for a check after a reopening; choosing the phone's own microphone.
+
+## AO. The Playhead Leapt Back Once a Second; the Ruler Trailed the Scroll (2026-12-17)
+**Seen by the user:** while advancing, the playhead jumps backward for a frame or two. The user asked to look for a timing cause behind it.
+
+**Measured** (a probe records every frame: where the playhead is drawn, the scroll, the audio clock, `outputLatency`, `getOutputTimestamp`):
+- **A14, Brave, Bluetooth earbuds in music mode (no microphone open): `outputLatency` reads about 21 ms for about 960 ms, then about 240 ms for
+  16 to 50 ms, every second.** The playhead subtracts it each frame, so it leapt back 0.2 s for a frame or two once a second (18 times in
+  18 s, at every zoom: 40 px zoomed in, 8 px out). `getOutputTimestamp()` has the same jumps. The computer's Chromium reports steadily.
+- Which reading is true is not measured. With the microphone open the same earbuds report a steady 270 to 290 ms, so the brief ~240 ms
+  readings look like the real one and the 21 ms like a fallback. *(Correction: first described here as dips from 240 to 21 ms; it is the other way round.)*
+- The audio clock advances in bursts (up to about 100 ms on the phone), so the playhead also stands still for single frames.
+- **The ruler** (`TimelineGrid`) was an overlay moved by script after each scroll event: behind the scroll in every scrolling frame (about
+  3 px on the phone zoomed in, more while scrolling by finger). The playhead seemed to jump against the bars.
+- The playhead wobbles up to 1 px against the screen while the view follows it: the scroll is rounded to whole pixels, the playhead is not. Left as it is (TODO).
+- The view jumping so that the playhead is mid-screen once it reaches the right half is a feature (user). Idea: make it one of several view modes (TODO).
+
+**Now**
+- `src/audio/time/outputLatency.ts`: `steadyOutputLatency(ctx)` keeps the highest reading of the last 2 s, sampled every 10 ms (the high
+  readings last 16 to 50 ms). A real change of route gets through within 2 s. Used by the playhead and by the guess for setups never
+  calibrated (`RecordingEngine`; the guess could otherwise land about 220 ms apart depending on the moment of Stop). The calibration
+  dialog's "Browser" figure still reads it raw. *(Past: each frame's raw `outputLatency`.)*
+- `TimelineGrid` is drawn inside the timeline's scrolling content (a React portal into the player's content element), so the browser moves
+  it with the waveforms and the playhead. Only which bars exist is updated after scrolling, with a screen's width to spare on either side.
+  The lines now end with the content's height. *(Past: overlay with `translateX(-scrollLeft)` after each scroll event.)*
+
+**Checks:** unit tests for `SteadyLatency` (the A14's pattern gives a steady 240 ms; a real change gets through). On the computer, zoomed in:
+ruler off its place in 0 of 710 scrolling frames (before: 718 of 718). `npm run test:sync`: all 64 in sync. On the A14 (real size, zoomed in, 20 s):
+the drawn playhead stepped back once instead of 19 times (most likely the intended jump back for the count-in; not confirmed), the ruler off its place in 0 of 1073 scrolling
+frames; the view's jump to mid-screen is still there, as wanted.

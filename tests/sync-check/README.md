@@ -33,6 +33,8 @@
 | Dialog buttons not pressed | Below the visible part of the dialog | Scrolled into view first |
 | "Microphone statistics 71299 ms" | `MediaStreamTrack.stats` latencies are already in ms | Not multiplied |
 | Different delays for different sweeps (487–496 ms) | **Not established.** Each was in another take, and the same sweep varied 3.2 ms between takes | `--bands`: two sweeps alternating in the same take |
+| Playhead leaps back 0.2 s once a second (phone) | Brave reports `outputLatency` ~21 ms, then ~240 ms for 16–50 ms, every second | `steadyOutputLatency()`: highest of the last 2 s (devhistory §AO) |
+| `getOutputTimestamp()` as a cure for that | Same jumps: built on the same figure | Not used |
 | A take placed 12.5 ms early on the computer | AWNN's stall watch took the clocks' slow drift for a hiccup and added it | Open decision, see devhistory §AN |
 
 ## Rules for reading results
